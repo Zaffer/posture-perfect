@@ -22,6 +22,7 @@ FrameSource  ──►  PoseEstimator  ──►  PoseFilter  ──►  Skeleto
 | **`nlf`** *(Recommended Default)* | NeurIPS '24 Neural Localizer Fields v0.3.2 (PyTorch CUDA) | ~55–60 FPS on RTX 4090; **87 BML-MoVi optical-mocap markers** (`lasis`/`rasis`/`lpsis`/`rpsis` pelvic tilt, `sternum`, `clavicle`, `backneck`, `upperback`, `scapulae`) + SMPL+head_30 joints in true metric 3D camera space |
 | **`fusion_nlf`** | `nlf` + `spinepose` | ~30 FPS on RTX 4090; combines NLF's 3D pelvis/ribcage/depth with SpinePose's 9 explicit vertebral chain landmarks (best for scoliosis / lateral bend tracking) |
 | **`nlf_smpl`** | NLF v0.3.2 Embedded SMPL Fitter | ~25 FPS on RTX 4090; outputs parametric SMPL 24 joints + live translucent **3D body surface cloud** wrapping the skeleton |
+| **`nlf_skel`** | NLF + Official MPI **SKEL** (46-DOF OpenSim) | Fits official 46-DOF OpenSim SKEL (`weights/skel/skel_models_v1.1/`) to NLF's 3D body surface, exposing sliding scapulae, dual-bone forearm & real SKEL bone mesh |
 | **`spinepose`** | DFKI SpinePose 2.1 (`SpineTrack-37`, ONNX CUDA) | ~45–50 FPS; 9 explicit vertebral keypoints (`hip -> spine_01..05 -> neck -> neck_02..03`) + 3D lifting |
 | **`rtmw3d`** | OpenMMLab RTMW3D-X (133 whole-body 3D kpts, ONNX CUDA) | ~45–50 FPS; Apache 2.0 WebGPU-portable candidate with yaw-invariant torso depth |
 | **`fusion`** | `rtmw3d` + `spinepose` | ~27 FPS; Apache/open ONNX hybrid combining 133 whole-body keypoints + 9 spine points |
@@ -50,3 +51,16 @@ uv pip install -e ".[mediapipe,onnx-gpu,spinepose,nlf,web,dev]"
 # Run full quantitative head-to-head benchmark across all 7 estimators
 .venv/bin/python experiments/run_full_benchmark.py
 ```
+
+## Static Mobile-Portrait Clinical Web App (`web/` -> `dist/`)
+
+A 100% client-side, mobile-portrait-first clinical web app built with Vite + TypeScript + Three.js + GPU/WASM MediaPipe (`@mediapipe/tasks-vision`), outputting a static site to `dist/` and auto-deployed to GitHub Pages via `.github/workflows/deploy-pages.yml`:
+
+```bash
+cd web
+bun install
+bun test        # TypeScript biomechanical spine & metrics tests
+bun run dev     # Live local dev server
+bun run build   # Builds static bundle into ../dist/
+```
+

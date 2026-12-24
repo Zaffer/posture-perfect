@@ -5,8 +5,8 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
-dist/
 build/
+web/node_modules/
 
 # Model weights, caches, and local webcam recordings (keep repo fast & clean)
 weights/

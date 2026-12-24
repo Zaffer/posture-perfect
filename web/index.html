@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#070d19" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Posture Perfect — Clinical 3D Spine &amp; Posture Assessment</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1426'/%3E%3Cpath d='M32 10c4 8-6 14 0 22s-4 14 0 22' stroke='%2314b8a6' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='10' r='4' fill='%2338bdf8'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%23a855f7'/%3E%3Ccircle cx='32' cy='54' r='4' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top Floating Clinical Bar -->
+      <header class="top-bar">
+        <div class="brand-cluster">
+          <div class="score-pill" id="score-pill" aria-live="polite">
+            <span class="score-dot" id="score-dot"></span>
+            <span class="score-num" id="score-val">--</span>
+            <span class="score-unit">SCORE</span>
+          </div>
+          <div class="view-pill" id="facing-pill">Ready</div>
+        </div>
+        <div class="top-actions">
+          <button class="icon-btn" id="btn-flip-cam" title="Switch Front / Rear Camera" aria-label="Switch Camera">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-rotate" title="Rotate Camera 90°" aria-label="Rotate Camera">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-settings" title="Clinical Settings & Engine" aria-label="Settings">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Portrait / Responsive Viewport -->
+      <main class="stage mode-ar" id="stage">
+        <!-- AR Video + 2D/3D Projected Anatomical Overlay -->
+        <section class="pane pane-ar" id="pane-ar">
+          <video id="video" playsinline muted autoplay></video>
+          <canvas id="ar-canvas"></canvas>
+          <div class="framing-guide" id="framing-guide">
+            <div class="framing-badge" id="framing-text">Stand 1.8–2.5 m back so head &amp; hips are visible</div>
+          </div>
+        </section>
+
+        <!-- Interactive Three.js 3D Anatomical Spine Viewer -->
+        <section class="pane pane-3d" id="pane-3d">
+          <div id="three-container"></div>
+          <div class="orbit-chips">
+            <button class="chip" data-cam="front">Front</button>
+            <button class="chip" data-cam="side">Side</button>
+            <button class="chip" data-cam="back">Back</button>
+            <button class="chip" data-cam="top">Top</button>
+          </div>
+        </section>
+
+        <!-- Onboarding / Start Overlay -->
+        <div class="start-overlay" id="start-overlay">
+          <div class="start-card">
+            <div class="start-badge">
+              <span class="hw-dot"></span>
+              <span id="hw-capability">Checking WebGPU / WASM...</span>
+            </div>
+            <h1>Posture Perfect</h1>
+            <p class="start-sub">
+              Real-time 3D anatomical spine &amp; posture analysis running 100% privately on your device.
+              Stand upright in portrait mode and turn slowly to inspect your alignment.
+            </p>
+            <div class="start-form">
+              <label class="field">
+                <span>Your Height</span>
+                <div class="height-row">
+                  <input id="input-height" type="number" min="120" max="220" step="1" value="175" />
+                  <span>cm</span>
+                </div>
+              </label>
+              <label class="field">
+                <span>Precision Model</span>
+                <select id="select-model">
+                  <option value="full" selected>Clinical Balanced (Full · 9 MB · 30–60 FPS)</option>
+                  <option value="heavy">High Precision (Heavy · 30 MB · Best Depth)</option>
+                  <option value="lite">Ultra-Fast Mobile (Lite · 5 MB)</option>
+                </select>
+              </label>
+            </div>
+            <button class="primary-btn" id="btn-start-camera">Start Live Posture Camera</button>
+            <div class="secondary-row">
+              <button class="ghost-btn" id="btn-demo-mode">Interactive 3D Demo</button>
+              <label class="ghost-btn file-btn">
+                Load Video Clip
+                <input id="input-video-file" type="file" accept="video/*" hidden />
+              </label>
+            </div>
+            <p class="privacy-note">No video leaves your browser. GPU &amp; WASM accelerated locally.</p>
+          </div>
+        </div>
+
+        <!-- Loading Spinner Overlay -->
+        <div class="loading-overlay hidden" id="loading-overlay">
+          <div class="spinner"></div>
+          <div id="loading-text">Initializing WebGPU / WASM Pose Engine...</div>
+        </div>
+      </main>
+
+      <!-- Bottom Practical Clinical Dock -->
+      <section class="clinical-dock" id="clinical-dock">
+        <div class="cue-banner" id="cue-banner">
+          <span class="cue-indicator" id="cue-indicator"></span>
+          <span class="cue-text" id="cue-text">Start camera or 3D demo to analyze posture</span>
+          <button class="expand-btn" id="btn-expand-metrics" aria-label="Expand full clinical metrics">Details ▴</button>
+        </div>
+
+        <!-- Compact 4-Metric Clinical Strip (always visible in portrait) -->
+        <div class="metrics-strip">
+          <div class="m-cell" id="cell-cva">
+            <span class="m-lbl">CVA Neck</span>
+            <span class="m-val" id="val-cva">--</span>
+            <span class="m-ref">&gt;50°</span>
+          </div>
+          <div class="m-cell" id="cell-sva">
+            <span class="m-lbl">SVA Plumb</span>
+            <span class="m-val" id="val-sva">--</span>
+            <span class="m-ref">&lt;4 cm</span>
+          </div>
+          <div class="m-cell" id="cell-kyph">
+            <span class="m-lbl">Kyphosis</span>
+            <span class="m-val" id="val-kyph">--</span>
+            <span class="m-ref">20–40°</span>
+          </div>
+          <div class="m-cell" id="cell-sh">
+            <span class="m-lbl">Shoulders</span>
+            <span class="m-val" id="val-sh">--</span>
+            <span class="m-ref">±2°</span>
+          </div>
+        </div>
+
+        <!-- Expandable Secondary Clinical Details Drawer -->
+        <div class="metrics-extra hidden" id="metrics-extra">
+          <div class="m-cell">
+            <span class="m-lbl">Lordosis L1–S1</span>
+            <span class="m-val" id="val-lord">--</span>
+            <span class="m-ref">40–60°</span>
+          </div>
+          <div class="m-cell">
+            <span class="m-lbl">Pelvic Tilt</span>
+            <span class="m-val" id="val-pelv">--</span>
+            <span class="m-ref">5–12°</span>
+          </div>
+          <div class="m-cell">
+            <span class="m-lbl">Head Tilt</span>
+            <span class="m-val" id="val-head">--</span>
+            <span class="m-ref">±3°</span>
+          </div>
+          <div class="m-cell">
+            <span class="m-lbl">Runtime</span>
+            <span class="m-val" id="val-fps">--</span>
+            <span class="m-ref" id="val-backend">GPU</span>
+          </div>
+        </div>
+
+        <!-- Thumb-Reachable Bottom Action Bar -->
+        <nav class="thumb-bar">
+          <div class="seg-control" role="tablist">
+            <button class="seg-btn active" data-mode="ar" role="tab">AR</button>
+            <button class="seg-btn" data-mode="3d" role="tab">3D</button>
+            <button class="seg-btn" data-mode="split" role="tab">Split</button>
+          </div>
+          <button class="pill-toggle" id="btn-ghost" title="Show ideal neutral spine target">Target</button>
+          <button class="pill-toggle" id="btn-heat" title="Color vertebrae by posture deviation">Heat</button>
+          <button class="pill-action" id="btn-snapshot" title="Save annotated posture report snapshot">Snapshot</button>
+        </nav>
+      </section>
+
+      <!-- Clean Slide-Up Settings Sheet -->
+      <div class="sheet-backdrop hidden" id="settings-sheet">
+        <div class="sheet-panel">
+          <div class="sheet-head">
+            <h2>Clinical Settings</h2>
+            <button class="icon-btn" id="btn-close-settings" aria-label="Close settings">✕</button>
+          </div>
+          <div class="sheet-body">
+            <div class="setting-row">
+              <span>Hardware Acceleration</span>
+              <span class="badge-mono" id="settings-hw">--</span>
+            </div>
+            <label class="setting-row">
+              <span>Subject Height (cm)</span>
+              <input id="settings-height" type="number" min="120" max="220" value="175" />
+            </label>
+            <label class="setting-row">
+              <span>Model Precision</span>
+              <select id="settings-model">
+                <option value="full">Clinical Balanced (Full)</option>
+                <option value="heavy">High Precision (Heavy)</option>
+                <option value="lite">Ultra-Fast (Lite)</option>
+              </select>
+            </label>
+            <label class="setting-row">
+              <span>Mirror Video</span>
+              <input id="chk-mirror" type="checkbox" checked />
+            </label>
+            <label class="setting-row">
+              <span>Show Thoracic Rib Cage</span>
+              <input id="chk-ribs" type="checkbox" checked />
+            </label>
+            <label class="setting-row">
+              <span>Show Scapulae (Shoulder Blades)</span>
+              <input id="chk-scap" type="checkbox" checked />
+            </label>
+            <label class="setting-row">
+              <span>Show Clinical Plumb Line</span>
+              <input id="chk-plumb" type="checkbox" checked />
+            </label>
+            <label class="setting-row">
+              <span>Show Vertebra Labels (C1–S1)</span>
+              <input id="chk-labels" type="checkbox" checked />
+            </label>
+            <div class="sheet-footer">
+              <button class="ghost-btn" id="btn-switch-source">Return to Start / Load Clip</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
