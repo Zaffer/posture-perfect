@@ -26,6 +26,7 @@ const videoEl = document.getElementById("video") as HTMLVideoElement;
 const arCanvas = document.getElementById("ar-canvas") as HTMLCanvasElement;
 const arCtx = arCanvas.getContext("2d")!;
 const stageEl = document.getElementById("stage") as HTMLElement;
+const clinicalDockEl = document.getElementById("clinical-dock") as HTMLElement;
 const threeContainer = document.getElementById("three-container") as HTMLElement;
 
 const startOverlay = document.getElementById("start-overlay") as HTMLElement;
@@ -35,7 +36,7 @@ const settingsSheet = document.getElementById("settings-sheet") as HTMLElement;
 const framingGuide = document.getElementById("framing-guide") as HTMLElement;
 const framingText = document.getElementById("framing-text") as HTMLElement;
 
-// Offscreen canvas used to rotate/mirror incoming camera frames cleanly before inference
+// Offscreen canvas used to rotate/mirror/portrait-crop incoming frames cleanly before inference
 const prepCanvas = document.createElement("canvas");
 const prepCtx = prepCanvas.getContext("2d", { willReadFrequently: false })!;
 
@@ -74,6 +75,11 @@ detectHardwareCapabilities().then((caps) => {
   hwCaps = caps;
   document.getElementById("hw-capability")!.textContent = caps.summary;
   document.getElementById("settings-hw")!.textContent = caps.summary;
+  document.getElementById("rail-hw")!.textContent = caps.webgpu
+    ? "WebGPU"
+    : caps.webgl2
+      ? "WebGL2"
+      : "WASM";
   document.getElementById("val-backend")!.textContent = caps.webgpu
     ? "WebGPU"
     : caps.webgl2
@@ -107,12 +113,14 @@ async function ensureModelLoaded(variant: ModelVariant): Promise<void> {
   try {
     await engine.init(variant, hwCaps?.preferredDelegate ?? "GPU");
     activeModel = variant;
-    document.getElementById("val-backend")!.textContent =
+    const label =
       engine.activeDelegate === "GPU"
         ? hwCaps?.webgpu
           ? "WebGPU/GPU"
           : "WebGL2 GPU"
         : "WASM SIMD";
+    document.getElementById("val-backend")!.textContent = label;
+    document.getElementById("rail-hw")!.textContent = label;
   } finally {
     setLoading(false);
   }
@@ -209,26 +217,24 @@ function drawPreparedVideoFrame(): { w: number; h: number; sensorLongSide: numbe
   const sensorLongSide = Math.max(vw, vh);
   const swap = rotateDeg === 90 || rotateDeg === 270;
 
-  // If the user holds a phone in portrait mode, some mobile camera drivers still deliver
-  // a landscape buffer (vw > vh) with the person upright in the center. Center-crop a
-  // portrait slice matching the AR viewport so it fills the portrait screen edge-to-edge.
+  // On portrait screens (phones or vertical monitors), horizontally trim excess left/right wall
+  // so the camera fills the full-bleed portrait screen edge-to-edge while preserving 100% of
+  // vertical head-to-toe framing. Never crops vertically.
   let sx = 0;
-  let sy = 0;
+  const sy = 0;
   let sw = vw;
-  let sh = vh;
+  const sh = vh;
   const isPortraitViewport = window.innerHeight > window.innerWidth;
-  if (
-    sourceMode === "camera" &&
-    portraitFill &&
-    isPortraitViewport &&
-    !swap &&
-    vw > vh
-  ) {
+  if (sourceMode === "camera" && portraitFill && isPortraitViewport && !swap) {
     const paneW = paneArEl.clientWidth || window.innerWidth;
     const paneH = paneArEl.clientHeight || window.innerHeight;
-    const targetAspect = Math.min(Math.max(paneW / Math.max(paneH, 1), 0.45), 0.85);
-    sw = Math.min(vw, Math.max(160, Math.round(vh * targetAspect)));
-    sx = Math.round((vw - sw) * 0.5);
+    const paneAspect = paneW / Math.max(paneH, 1);
+    const srcAspect = vw / Math.max(vh, 1);
+    if (srcAspect > paneAspect * 1.03) {
+      const targetAspect = Math.min(Math.max(paneAspect, 0.42), 0.9);
+      sw = Math.min(vw, Math.max(160, Math.round(vh * targetAspect)));
+      sx = Math.round((vw - sw) * 0.5);
+    }
   }
 
   const outW = swap ? sh : sw;
@@ -247,6 +253,7 @@ function drawPreparedVideoFrame(): { w: number; h: number; sensorLongSide: numbe
   prepCtx.drawImage(videoEl, sx, sy, sw, sh, -sw * 0.5, -sh * 0.5, sw, sh);
   prepCtx.restore();
 
+  stageEl.classList.toggle("ar-portrait", outH > outW);
   return { w: outW, h: outH, sensorLongSide };
 }
 
@@ -257,13 +264,19 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   const facingPill = document.getElementById("facing-pill")!;
   const cueInd = document.getElementById("cue-indicator")!;
   const cueText = document.getElementById("cue-text")!;
+  const maxDot = document.getElementById("max-cue-dot")!;
+  const maxCueText = document.getElementById("max-cue-text")!;
+  const maxStat = document.getElementById("max-stat")!;
 
   if (!m.valid) {
     scoreDot.className = "score-dot";
     scoreVal.textContent = "--";
     facingPill.textContent = "Searching";
     cueInd.className = "cue-indicator warn";
+    maxDot.className = "cue-indicator warn";
     cueText.textContent = m.primaryCue;
+    maxCueText.textContent = m.primaryCue;
+    maxStat.textContent = "CVA -- · SVA --";
     framingGuide.classList.remove("hidden");
     framingText.textContent = "Stand 1.8–2.5 m back so head & hips are in view";
     return;
@@ -273,7 +286,10 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   scoreVal.textContent = String(m.postureScore);
   facingPill.textContent = `${m.facingLabel} · ${Math.round(m.facingAngleDeg)}°`;
   cueInd.className = `cue-indicator ${m.severity}`;
+  maxDot.className = `cue-indicator ${m.severity}`;
   cueText.textContent = m.primaryCue;
+  maxCueText.textContent = m.primaryCue;
+  maxStat.textContent = `CVA ${m.cvaDeg.toFixed(0)}° · SVA ${m.svaCm >= 0 ? "+" : ""}${m.svaCm.toFixed(1)}cm`;
 
   if (!hipsVisible && sourceMode !== "demo") {
     framingGuide.classList.remove("hidden");
@@ -296,15 +312,9 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
     m.headTiltDeg !== null ? `${m.headTiltDeg >= 0 ? "+" : ""}${m.headTiltDeg.toFixed(1)}°` : "--";
   document.getElementById("val-fps")!.textContent = `${Math.round(fpsEma)} fps`;
 
-  document
-    .getElementById("cell-cva")!
-    .classList.toggle("warn", m.cvaDeg < 48);
-  document
-    .getElementById("cell-sva")!
-    .classList.toggle("warn", Math.abs(m.svaCm) > 5);
-  document
-    .getElementById("cell-kyph")!
-    .classList.toggle("warn", m.thoracicKyphosisDeg > 45);
+  document.getElementById("cell-cva")!.classList.toggle("warn", m.cvaDeg < 48);
+  document.getElementById("cell-sva")!.classList.toggle("warn", Math.abs(m.svaCm) > 5);
+  document.getElementById("cell-kyph")!.classList.toggle("warn", m.thoracicKyphosisDeg > 45);
   document
     .getElementById("cell-sh")!
     .classList.toggle(
@@ -332,6 +342,7 @@ function tick(nowMs: number): void {
       arCanvas.width = w;
       arCanvas.height = h;
     }
+    stageEl.classList.add("ar-portrait");
     const intr = makePortraitAwareIntrinsics(w, h, 72);
     const est = generateSyntheticDemoEstimate((nowMs - demoStartMs) / 1000, intr);
     const skel = solver.solve(est, intr);
@@ -367,7 +378,99 @@ function tick(nowMs: number): void {
   threeViewer.render();
 }
 
-// Event bindings
+// ============================================================================
+// Maximize View (Translucent Overlay Only) & Native Fullscreen
+// ============================================================================
+const btnMaximize = document.getElementById("btn-maximize") as HTMLButtonElement;
+const iconMaxEnter = document.getElementById("icon-max-enter")!;
+const iconMaxExit = document.getElementById("icon-max-exit")!;
+const btnFullscreen = document.getElementById("btn-fullscreen") as HTMLButtonElement;
+const iconFsEnter = document.getElementById("icon-fs-enter")!;
+const iconFsExit = document.getElementById("icon-fs-exit")!;
+
+function setMaximized(on: boolean): void {
+  appEl.classList.toggle("maximized", on);
+  btnMaximize.classList.toggle("active", on);
+  iconMaxEnter.classList.toggle("hidden", on);
+  iconMaxExit.classList.toggle("hidden", !on);
+  requestAnimationFrame(() => threeViewer.resize());
+}
+
+btnMaximize.addEventListener("click", () => {
+  setMaximized(!appEl.classList.contains("maximized"));
+});
+document.getElementById("btn-exit-maximize")!.addEventListener("click", () => setMaximized(false));
+arCanvas.addEventListener("dblclick", () => {
+  if (sourceMode !== "idle") setMaximized(!appEl.classList.contains("maximized"));
+});
+
+function isNativeFullscreen(): boolean {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+}
+
+function syncFullscreenUI(): void {
+  const active = isNativeFullscreen();
+  btnFullscreen.classList.toggle("active", active);
+  iconFsEnter.classList.toggle("hidden", active);
+  iconFsExit.classList.toggle("hidden", !active);
+  requestAnimationFrame(() => threeViewer.resize());
+}
+
+async function toggleFullscreen(): Promise<void> {
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void> | void;
+  };
+  const root = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+
+  if (isNativeFullscreen()) {
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+    } catch {
+      // Ignore exit errors
+    }
+    syncFullscreenUI();
+    return;
+  }
+
+  if (root.requestFullscreen || root.webkitRequestFullscreen) {
+    try {
+      if (root.requestFullscreen) await root.requestFullscreen();
+      else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+      syncFullscreenUI();
+      return;
+    } catch {
+      // Fall through to Maximize Mode if browser restricts fullscreen
+    }
+  }
+
+  // Fallback for iOS Safari where Fullscreen API is unavailable
+  setMaximized(!appEl.classList.contains("maximized"));
+}
+
+btnFullscreen.addEventListener("click", () => void toggleFullscreen());
+document.addEventListener("fullscreenchange", syncFullscreenUI);
+document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
+
+// Keyboard shortcuts for desktop users
+window.addEventListener("keydown", (ev) => {
+  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
+  if (ev.key === "m" || ev.key === "M") {
+    setMaximized(!appEl.classList.contains("maximized"));
+  } else if (ev.key === "f" || ev.key === "F") {
+    void toggleFullscreen();
+  } else if (ev.key === "Escape" && appEl.classList.contains("maximized")) {
+    setMaximized(false);
+  }
+});
+
+// ============================================================================
+// Standard Event Bindings & Layer Sync (Settings <-> Desktop Side Rail)
+// ============================================================================
 document.getElementById("btn-start-camera")!.addEventListener("click", () => void startCamera());
 document.getElementById("btn-demo-mode")!.addEventListener("click", () => startDemoMode());
 (document.getElementById("input-video-file") as HTMLInputElement).addEventListener("change", (ev) => {
@@ -411,12 +514,46 @@ document.getElementById("btn-snapshot")!.addEventListener("click", () => {
   }
 });
 
-const extraMetrics = document.getElementById("metrics-extra")!;
 const btnExpand = document.getElementById("btn-expand-metrics")!;
 btnExpand.addEventListener("click", () => {
-  const open = extraMetrics.classList.toggle("hidden");
-  btnExpand.textContent = open ? "Details ▴" : "Less ▾";
+  const expanded = clinicalDockEl.classList.toggle("expanded");
+  btnExpand.textContent = expanded ? "Less ▾" : "Details ▴";
+  document.documentElement.style.setProperty("--dock-clearance", expanded ? "230px" : "162px");
   requestAnimationFrame(() => threeViewer.resize());
+});
+
+// Sync anatomical layer toggles across Settings checkboxes and Desktop Rail chips
+type LayerKey = "ribs" | "scap" | "plumb" | "labels";
+const layerCheckboxIds: Record<LayerKey, string> = {
+  ribs: "chk-ribs",
+  scap: "chk-scap",
+  plumb: "chk-plumb",
+  labels: "chk-labels",
+};
+
+function setLayerVisible(layer: LayerKey, visible: boolean): void {
+  if (layer === "ribs") renderOpts.showRibs = visible;
+  else if (layer === "scap") renderOpts.showScapulae = visible;
+  else if (layer === "plumb") renderOpts.showPlumb = visible;
+  else if (layer === "labels") renderOpts.showLabels = visible;
+
+  const chk = document.getElementById(layerCheckboxIds[layer]) as HTMLInputElement;
+  if (chk) chk.checked = visible;
+  const chip = document.querySelector<HTMLButtonElement>(`.layer-chip[data-layer="${layer}"]`);
+  if (chip) chip.classList.toggle("active", visible);
+}
+
+(Object.keys(layerCheckboxIds) as LayerKey[]).forEach((layer) => {
+  const chk = document.getElementById(layerCheckboxIds[layer]) as HTMLInputElement;
+  chk.addEventListener("change", () => setLayerVisible(layer, chk.checked));
+});
+
+document.querySelectorAll<HTMLButtonElement>(".layer-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    const layer = chip.dataset.layer as LayerKey;
+    const next = !chip.classList.contains("active");
+    setLayerVisible(layer, next);
+  });
 });
 
 // Settings Sheet
@@ -450,18 +587,6 @@ settingsSheet.addEventListener("click", (ev) => {
   mirrorVideo = (ev.target as HTMLInputElement).checked;
   poseFilter.reset();
 });
-(document.getElementById("chk-ribs") as HTMLInputElement).addEventListener("change", (ev) => {
-  renderOpts.showRibs = (ev.target as HTMLInputElement).checked;
-});
-(document.getElementById("chk-scap") as HTMLInputElement).addEventListener("change", (ev) => {
-  renderOpts.showScapulae = (ev.target as HTMLInputElement).checked;
-});
-(document.getElementById("chk-plumb") as HTMLInputElement).addEventListener("change", (ev) => {
-  renderOpts.showPlumb = (ev.target as HTMLInputElement).checked;
-});
-(document.getElementById("chk-labels") as HTMLInputElement).addEventListener("change", (ev) => {
-  renderOpts.showLabels = (ev.target as HTMLInputElement).checked;
-});
 
 document.getElementById("btn-switch-source")!.addEventListener("click", () => {
   settingsSheet.classList.add("hidden");
@@ -469,70 +594,14 @@ document.getElementById("btn-switch-source")!.addEventListener("click", () => {
   startOverlay.classList.remove("hidden");
 });
 
-// Fullscreen toggle (uses Fullscreen API where supported, with Focus Mode fallback on iOS Safari)
-const btnFullscreen = document.getElementById("btn-fullscreen") as HTMLButtonElement;
-const iconFsEnter = document.getElementById("icon-fs-enter")!;
-const iconFsExit = document.getElementById("icon-fs-exit")!;
-
-function isNativeFullscreen(): boolean {
-  const doc = document as Document & { webkitFullscreenElement?: Element | null };
-  return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
-}
-
-function syncFullscreenUI(): void {
-  const active = isNativeFullscreen() || appEl.classList.contains("focus-mode");
-  btnFullscreen.classList.toggle("active", active);
-  iconFsEnter.classList.toggle("hidden", active);
-  iconFsExit.classList.toggle("hidden", !active);
-  requestAnimationFrame(() => threeViewer.resize());
-}
-
-async function toggleFullscreen(): Promise<void> {
-  const doc = document as Document & {
-    webkitFullscreenElement?: Element | null;
-    webkitExitFullscreen?: () => Promise<void> | void;
-  };
-  const root = document.documentElement as HTMLElement & {
-    webkitRequestFullscreen?: () => Promise<void> | void;
-  };
-
-  if (isNativeFullscreen()) {
-    try {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
-    } catch {
-      // Ignore exit errors
-    }
-    appEl.classList.remove("focus-mode");
-    syncFullscreenUI();
-    return;
-  }
-
-  if (root.requestFullscreen || root.webkitRequestFullscreen) {
-    try {
-      if (root.requestFullscreen) await root.requestFullscreen();
-      else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
-      syncFullscreenUI();
-      return;
-    } catch {
-      // Fall through to Focus Mode if browser blocks native fullscreen
-    }
-  }
-
-  // Fallback for iOS Safari (no Fullscreen API on non-video elements): toggle Focus Mode
-  appEl.classList.toggle("focus-mode");
-  syncFullscreenUI();
-}
-
-btnFullscreen.addEventListener("click", () => void toggleFullscreen());
-document.addEventListener("fullscreenchange", syncFullscreenUI);
-document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
 window.addEventListener("orientationchange", () => {
   poseFilter.reset();
   setTimeout(() => threeViewer.resize(), 150);
 });
 
+// ============================================================================
 // PWA Install Prompt & Offline Service Worker Registration
+// ============================================================================
 const btnInstallApp = document.getElementById("btn-install-app") as HTMLButtonElement;
 const btnInstallSettings = document.getElementById("btn-install-settings") as HTMLButtonElement;
 const iosInstallHint = document.getElementById("ios-install-hint") as HTMLElement;
