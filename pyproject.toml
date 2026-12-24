@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "posture-perfect"
+version = "0.1.0"
+description = "Composable research workbench for real-time 3D anatomical posture & spine skeleton estimation"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy>=1.26,<3.0",
+    "scipy>=1.13",
+    "opencv-python>=4.10",
+    "pyyaml>=6.0",
+    "pydantic>=2.7",
+    "rich>=13.7",
+    "typer>=0.12",
+    "pillow>=10.3",
+]
+
+[project.optional-dependencies]
+mediapipe = [
+    "mediapipe>=0.10.14",
+]
+onnx-gpu = [
+    "onnxruntime-gpu>=1.19",
+    "nvidia-curand>=10.3",
+    "rtmlib>=0.0.13",
+]
+spinepose = [
+    "spinepose",
+    "onnxruntime-gpu>=1.19",
+    "nvidia-curand>=10.3",
+]
+web = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "websockets>=13.0",
+]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.7",
+]
+
+[project.scripts]
+pp = "posture_perfect.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/posture_perfect"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

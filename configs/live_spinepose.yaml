@@ -1,0 +1,28 @@
+source:
+  name: webcam
+  device: 0
+  width: 1280
+  height: 720
+  fps: 30
+  hfov_deg: 78.0
+
+estimator:
+  name: spinepose
+  mode: large
+  detector: rfdetr
+  enable_lifting: true
+  device: cuda
+
+filter:
+  name: one_euro
+  min_cutoff_3d: 1.4
+  beta_3d: 0.8
+
+solver:
+  name: spine_spline
+  user_height_m: 1.75
+
+viewer:
+  name: web_live_3d
+  host: 127.0.0.1
+  port: 8765

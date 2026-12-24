@@ -1,0 +1,29 @@
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Model weights, caches, and local webcam recordings (keep repo fast & clean)
+weights/
+models/
+recordings/
+outputs/
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.task
+*.mp4
+*.avi
+*.mkv
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+*.log
