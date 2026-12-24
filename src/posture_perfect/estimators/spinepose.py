@@ -88,6 +88,15 @@ class SpinePoseEstimator(PoseEstimator):
             dt_ms = (time.perf_counter() - t0) * 1000.0
             return RawEstimate(estimator_name=f"spinepose:{self.mode}", detected=False, inference_ms=dt_ms)
 
+        # Feed exact rotated frame intrinsics to SpinePose's 3D lifter when available
+        lifter = getattr(self._estimator, "_lifting_model", None)
+        if lifter is not None:
+            intr = frame.intrinsics
+            lifter.camera_intrinsics = np.array(
+                [[intr.fx, 0.0, intr.cx], [0.0, intr.fy, intr.cy], [0.0, 0.0, 1.0]],
+                dtype=np.float32,
+            )
+
         out = self._estimator.estimate(frame.image_bgr, bboxes)
         dt_ms = (time.perf_counter() - t0) * 1000.0
 

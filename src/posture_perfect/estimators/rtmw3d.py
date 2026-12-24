@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 
-from posture_perfect.core.anatomy import REF_SHOULDER_WIDTH_M
+from posture_perfect.core.anatomy import REF_SHOULDER_WIDTH_M, REF_TORSO_LEN_M
 from posture_perfect.core.gpu import ensure_onnx_cuda_preloaded
 from posture_perfect.core.registry import register_estimator
 from posture_perfect.core.types import Frame, RawEstimate
@@ -81,16 +81,30 @@ class RTMW3DEstimator(PoseEstimator):
         sc_all = np.asarray(scores[best_idx], dtype=np.float64)
 
         intr = frame.intrinsics
-        # Estimate metric root depth Z0 from apparent shoulder span (robust for both desk & full-body)
-        if sc_all[5] > 0.25 and sc_all[6] > 0.25:
-            sh_px = float(np.linalg.norm(p2_all[5] - p2_all[6]))
-            sh_px = max(sh_px, 35.0)
+        # Estimate metric root depth Z0 using yaw-invariant vertical torso height (mid-shoulder -> mid-hip)
+        # when hips are visible, falling back to shoulder span only for desk/upper-body framing.
+        hips_ok = (
+            sc_all[11] > 0.35
+            and sc_all[12] > 0.35
+            and p2_all[11, 1] < intr.height * 1.05
+            and p2_all[12, 1] < intr.height * 1.05
+        )
+        if sc_all[5] > 0.25 and sc_all[6] > 0.25 and hips_ok:
+            mid_sh_2d = 0.5 * (p2_all[5] + p2_all[6])
+            mid_hip_2d = 0.5 * (p2_all[11] + p2_all[12])
+            torso_px = max(float(np.linalg.norm(mid_sh_2d - mid_hip_2d)), 50.0)
+            z_torso_rel = 0.25 * float(rel_all[5, 2] + rel_all[6, 2] + rel_all[11, 2] + rel_all[12, 2])
+            z_torso_cam = (REF_TORSO_LEN_M * self.height_scale * intr.fy) / torso_px
+            z_torso_cam = float(np.clip(z_torso_cam, 0.55, 6.0))
+            z_root = z_torso_cam - z_torso_rel
+        elif sc_all[5] > 0.25 and sc_all[6] > 0.25:
+            sh_px = max(float(np.linalg.norm(p2_all[5] - p2_all[6])), 35.0)
             z_sh_rel = 0.5 * (float(rel_all[5, 2]) + float(rel_all[6, 2]))
             z_sh_cam = (REF_SHOULDER_WIDTH_M * self.height_scale * intr.fx) / sh_px
             z_sh_cam = float(np.clip(z_sh_cam, 0.45, 6.0))
             z_root = z_sh_cam - z_sh_rel
         else:
-            z_root = 1.6
+            z_root = 1.8
 
         joints_3d: dict[str, np.ndarray] = {}
         joints_2d: dict[str, np.ndarray] = {}

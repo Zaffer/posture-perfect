@@ -132,3 +132,23 @@ def test_portrait_rotation_preserves_focal_length_and_swaps_dims() -> None:
     assert abs(intr90.fx - intr0.fx) < 1e-6
     assert abs(intr270.fx - intr0.fx) < 1e-6
     assert intr90.cx == 360.0 and intr90.cy == 640.0
+
+
+def test_explicit_spine_keypoints_drive_actual_spinal_curvature() -> None:
+    est, intr = _synthetic_standing_estimate()
+    # Add a clear 80px lateral bend at mid-thoracic spine_2d keypoints
+    mid_u = 640.0
+    est.spine_2d = {
+        "00_hip_s1": np.array([mid_u, 450.0]),
+        "01_spine_01": np.array([mid_u + 15.0, 415.0]),
+        "02_spine_02": np.array([mid_u + 45.0, 380.0]),
+        "03_spine_03": np.array([mid_u + 75.0, 345.0]),
+        "04_spine_04": np.array([mid_u + 80.0, 310.0]),
+        "05_spine_05": np.array([mid_u + 50.0, 275.0]),
+        "06_neck_c7": np.array([mid_u + 15.0, 245.0]),
+    }
+    skel = SpineSplineSolver().solve(est, intr)
+    assert skel.valid
+    t6_u = float(intr.project(skel.vertebrae[12].position_m)[0])
+    # T6 should track the measured +80px lateral curve rather than staying straight at 640
+    assert t6_u > mid_u + 55.0

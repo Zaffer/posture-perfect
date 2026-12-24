@@ -261,31 +261,76 @@ class SpineSplineSolver(SkeletonSolver):
             mid_ear = mid_shoulder + np.array([0.0, -0.22 * self.height_scale, 0.0])
             head_right_hint = rs - ls
 
-        # Anatomical anterior (forward) vector estimate
+        # Anatomical anterior (forward) vector estimate using multi-cue 360° fusion:
+        # 1) Shoulder & hip cross-products (strong in front/back views, weak in side profile)
+        # 2) Foot direction (toe - heel: rock-solid in standing side profiles!)
+        # 3) Face direction (nose - mid_ear: rock-solid in side & front views!)
         trunk_up = _unit(mid_shoulder - mid_hip, np.array([0.0, -1.0, 0.0]))
         shoulder_right = _unit(rs - ls, np.array([-1.0, 0.0, 0.0]))
-        # Cross(right, up) = anterior forward direction in OpenCV coords!
-        # Verify: facing camera => right=(-1,0,0), up=(0,-1,0) => cross(right,up)=(0,0,1)? Wait:
-        # (-1,0,0) x (0,-1,0) = (0, 0, +1) which points AWAY from camera!
-        # Therefore anatomical anterior = cross(up, right)!
-        # Verify: (0,-1,0) x (-1,0,0) = (0, 0, -1) => TOWARD camera! Correct!
-        thorax_fwd = _unit(np.cross(trunk_up, shoulder_right), np.array([0.0, 0.0, -1.0]))
-        # Refine with nose if available (ensures sign consistency even in extreme side views)
-        if nose is not None:
-            head_fwd_obs = nose - mid_ear
-            if float(np.linalg.norm(head_fwd_obs)) > 0.02:
-                head_fwd = _unit(head_fwd_obs, thorax_fwd)
-                # Keep thorax forward consistent in general hemisphere when shoulders are ambiguous
-                if float(np.dot(thorax_fwd, head_fwd)) < -0.5 and shoulder_width < 0.12:
-                    thorax_fwd = -thorax_fwd
-            else:
-                head_fwd = thorax_fwd
+        thorax_fwd_sh = _unit(np.cross(trunk_up, shoulder_right), np.array([0.0, 0.0, -1.0]))
+
+        # Apparent horizontal 2D width of shoulders relative to expected full frontal width
+        if "left_shoulder" in estimate.joints_2d and "right_shoulder" in estimate.joints_2d:
+            sh_2d_dx = abs(float(estimate.joints_2d["left_shoulder"][0] - estimate.joints_2d["right_shoulder"][0]))
+            expected_sh_px = (REF_SHOULDER_WIDTH_M * self.height_scale * intrinsics.fx) / max(float(mid_shoulder[2]), 0.5)
+            frontal_ratio = float(np.clip(sh_2d_dx / max(expected_sh_px, 20.0), 0.0, 1.0))
         else:
+            frontal_ratio = float(np.clip(shoulder_width / (REF_SHOULDER_WIDTH_M * self.height_scale), 0.0, 1.0))
+
+        # Gather independent anterior cues from feet and face
+        foot_cues = []
+        for toe_k, heel_k in (("left_foot_index", "left_heel"), ("right_foot_index", "right_heel")):
+            if toe_k in j3 and heel_k in j3 and min(confs.get(toe_k, 0.0), confs.get(heel_k, 0.0)) > 0.30:
+                fv = j3[toe_k] - j3[heel_k]
+                fv[1] = 0.0  # horizontal plane
+                if float(np.linalg.norm(fv)) > 0.04:
+                    foot_cues.append(_unit(fv, thorax_fwd_sh))
+
+        head_fwd_obs_vec = None
+        if nose is not None and confs.get("nose", 0.0) > 0.35:
+            hv = nose - mid_ear
+            if float(np.linalg.norm(hv)) > 0.025:
+                head_fwd_obs_vec = _unit(hv, thorax_fwd_sh)
+
+        # Build robust horizontal anterior cue from feet (strongest in side profile) & head
+        side_cue = None
+        if foot_cues:
+            side_cue = _unit(np.mean(foot_cues, axis=0), thorax_fwd_sh)
+        if head_fwd_obs_vec is not None:
+            hf_horiz = head_fwd_obs_vec.copy()
+            hf_horiz[1] = 0.0
+            if float(np.linalg.norm(hf_horiz)) > 0.15:
+                hf_horiz = _unit(hf_horiz, thorax_fwd_sh)
+                if side_cue is None:
+                    side_cue = hf_horiz
+                elif float(np.dot(side_cue, hf_horiz)) > -0.2:
+                    side_cue = _unit(0.65 * side_cue + 0.35 * hf_horiz, side_cue)
+
+        # In side/oblique views (frontal_ratio < 0.65), shoulder Z-noise can flip thorax_fwd_sh by 180 deg!
+        # Use side_cue (feet + face) to enforce the true anterior hemisphere and blend smoothly.
+        thorax_fwd = thorax_fwd_sh.copy()
+        if side_cue is not None:
+            if frontal_ratio < 0.72 and float(np.dot(thorax_fwd, side_cue)) < 0.0:
+                thorax_fwd = -thorax_fwd
+            # In near-pure sagittal views (frontal_ratio < 0.45), trust feet+face cue heavily
+            if frontal_ratio < 0.55:
+                w_side = float(np.clip((0.55 - frontal_ratio) / 0.35, 0.0, 0.85))
+                thorax_fwd = _unit((1.0 - w_side) * thorax_fwd + w_side * side_cue, side_cue)
+
+        # Orthogonalize thorax_fwd against trunk_up and recompute consistent shoulder_right
+        thorax_fwd = _unit(thorax_fwd - np.dot(thorax_fwd, trunk_up) * trunk_up, thorax_fwd)
+        shoulder_right = _unit(np.cross(thorax_fwd, trunk_up), shoulder_right)
+
+        head_fwd = head_fwd_obs_vec if head_fwd_obs_vec is not None else thorax_fwd
+        if float(np.dot(head_fwd, thorax_fwd)) < -0.35 and frontal_ratio < 0.5:
             head_fwd = thorax_fwd
 
         pelvis_up = trunk_up
         pelvis_right = _unit(pelvis_right_hint, shoulder_right)
         pelvis_fwd = _unit(np.cross(pelvis_up, pelvis_right), thorax_fwd)
+        if float(np.dot(pelvis_fwd, thorax_fwd)) < 0.0:
+            pelvis_fwd = thorax_fwd
+            pelvis_right = _unit(np.cross(pelvis_fwd, pelvis_up), shoulder_right)
 
         # Build canonical frames [col0=right, col1=up, col2=anterior_fwd]
         R_pelvis = np.column_stack([
@@ -315,8 +360,10 @@ class SpineSplineSolver(SkeletonSolver):
         # Check if explicit spine keypoints exist (e.g., from SpinePose / SIMSPINE!)
         explicit_spine_pts = self._extract_explicit_spine_3d(estimate, cam_shift, intrinsics, p_s1, p_c7, p_c1)
 
-        if explicit_spine_pts is not None and len(explicit_spine_pts) >= 4:
+        if explicit_spine_pts is not None and len(explicit_spine_pts[0]) >= 4:
             # Fit C² smoothing cubic spline directly through measured spinal knots!
+            # Trust the real measured vertebral curvature (do not inject synthetic kyphosis offset
+            # that would mask real back extension or scoliosis!).
             t_knots, xyz_knots = explicit_spine_pts
             cs_x = CubicSpline(t_knots, xyz_knots[:, 0], bc_type="natural")
             cs_y = CubicSpline(t_knots, xyz_knots[:, 1], bc_type="natural")
@@ -326,10 +373,6 @@ class SpineSplineSolver(SkeletonSolver):
                 cs_y(VERTEBRA_ARC_FRACTIONS),
                 cs_z(VERTEBRA_ARC_FRACTIONS),
             ])
-            # Add gentle physiological sagittal S-curve prior (smaller blend when explicit spine measured)
-            s_blend = 0.25 * self.neutral_curve_blend
-            for i in range(len(VERTEBRA_LEVELS)):
-                vert_centers[i] += (NEUTRAL_SAGITTAL_OFFSET_M[i] * self.height_scale * s_blend) * thorax_fwd
         else:
             # 3-anchor Hermite/Cubic spline (S1 -> mid-thorax -> C7 -> C1) + physiological S-curve
             p_l3 = p_s1 + 0.22 * (p_c7 - p_s1) + 0.024 * self.height_scale * self.neutral_curve_blend * pelvis_fwd
@@ -537,47 +580,56 @@ class SpineSplineSolver(SkeletonSolver):
     ) -> tuple[np.ndarray, np.ndarray] | None:
         """If the estimator supplied explicit spinal landmarks (e.g., SpinePose 9 spine points),
         map them into camera-space 3D knots along [0.0..1.0]."""
+        # Prefer exact 2D-unprojected spine along the aligned body depth whenever spine_2d is present,
+        # parameterized by true cumulative 3D arc length (prevents S1/L5 loop-de-loops when
+        # SpineTrack's hip and spine_01 keypoints sit very close together).
+        if estimate.spine_2d and len(estimate.spine_2d) >= 4:
+            ordered = sorted(estimate.spine_2d.items(), key=lambda kv: kv[0])
+            raw_pts: list[np.ndarray] = []
+            n_ord = len(ordered)
+            for idx_k, (label, uv) in enumerate(ordered):
+                frac_rough = idx_k / max(n_ord - 1, 1)
+                if label in estimate.spine_3d and estimate.is_camera_space:
+                    z_raw = float(estimate.spine_3d[label][2])
+                    z_ref = float((1.0 - frac_rough) * p_s1[2] + frac_rough * p_c1[2])
+                    z_interp = z_raw if abs(z_raw - z_ref) < 0.30 else z_ref
+                else:
+                    z_interp = float((1.0 - frac_rough) * p_s1[2] + frac_rough * p_c1[2])
+                x = (float(uv[0]) - intrinsics.cx) * z_interp / intrinsics.fx
+                y = (float(uv[1]) - intrinsics.cy) * z_interp / intrinsics.fy
+                raw_pts.append(np.array([x, y, z_interp], dtype=np.float64))
+
+            # Sort strictly inferior -> superior (decreasing OpenCV Y) and deduplicate knots closer than 3.5 cm
+            raw_pts.sort(key=lambda p: -float(p[1]))
+            clean_pts: list[np.ndarray] = [raw_pts[0]]
+            for p in raw_pts[1:]:
+                if float(np.linalg.norm(p - clean_pts[-1])) >= 0.035:
+                    clean_pts.append(p)
+            # Ensure superior endpoint reaches C1 if SpinePose stopped at C7/neck_02
+            if float(clean_pts[-1][1] - p_c1[1]) > 0.04:
+                clean_pts.append(p_c1)
+            # Ensure inferior endpoint reaches S1 if hips were off-frame (desk sitting)
+            if float(p_s1[1] - clean_pts[0][1]) > 0.08:
+                clean_pts.insert(0, p_s1)
+
+            if len(clean_pts) >= 4:
+                arr = np.vstack(clean_pts)
+                seg_lens = np.linalg.norm(np.diff(arr, axis=0), axis=1)
+                cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
+                total_len = float(cum[-1])
+                if total_len > 0.15:
+                    return cum / total_len, arr
+
         if estimate.spine_3d and len(estimate.spine_3d) >= 4:
             items = sorted(estimate.spine_3d.items(), key=lambda kv: kv[0])
             pts = np.asarray([v + (0.0 if estimate.is_camera_space else cam_shift) for _, v in items], dtype=np.float64)
-            # Verify monotonic bottom-to-top vertical ordering in camera Y (+Y down -> Y should decrease)
-            if float(pts[0, 1]) > float(pts[-1, 1]) + 0.08:
-                t = np.linspace(0.0, 0.90, len(pts))
-                return np.concatenate([t, [1.0]]), np.vstack([pts, p_c1])
-
-        if estimate.spine_2d and len(estimate.spine_2d) >= 4:
-            # Map known SpineTrack labels to approximate anatomical arc fractions along S1(0) -> C1(1)
-            label_frac = {
-                "00_hip_s1": 0.00,
-                "01_spine_01": 0.14,
-                "02_spine_02": 0.28,
-                "03_spine_03": 0.42,
-                "04_spine_04": 0.56,
-                "05_spine_05": 0.70,
-                "06_neck_c7": 0.80,
-                "07_neck_02": 0.88,
-                "08_neck_03": 0.95,
-            }
-            ordered = sorted(estimate.spine_2d.items(), key=lambda kv: kv[0])
-            ts_list, pts_3d = [], []
-            for label, uv in ordered:
-                frac = label_frac.get(label)
-                if frac is None:
-                    continue
-                alpha = min(frac / 0.802, 1.0)
-                z_interp = float((1.0 - alpha) * p_s1[2] + alpha * p_c7[2])
-                x = (float(uv[0]) - intrinsics.cx) * z_interp / intrinsics.fx
-                y = (float(uv[1]) - intrinsics.cy) * z_interp / intrinsics.fy
-                ts_list.append(frac)
-                pts_3d.append(np.array([x, y, z_interp], dtype=np.float64))
-            if len(ts_list) >= 3:
-                # Anchor bottom with p_s1 if hips were off-frame (e.g. desk sitting)
-                if ts_list[0] > 0.05:
-                    ts_list.insert(0, 0.0)
-                    pts_3d.insert(0, p_s1)
-                if ts_list[-1] < 0.98:
-                    ts_list.append(1.0)
-                    pts_3d.append(p_c1)
-                return np.asarray(ts_list, dtype=np.float64), np.vstack(pts_3d)
+            pts = pts[np.argsort(-pts[:, 1])]
+            if float(pts[0, 1]) > float(pts[-1, 1]) + 0.12:
+                seg_lens = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+                keep = np.concatenate([[True], seg_lens >= 0.035])
+                pts = pts[keep]
+                if len(pts) >= 4:
+                    cum = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+                    return cum / max(float(cum[-1]), 1e-6), pts
 
         return None

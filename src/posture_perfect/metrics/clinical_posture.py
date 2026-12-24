@@ -9,13 +9,22 @@ import numpy as np
 from posture_perfect.core.types import PostureMetrics, PostureSkeleton3D
 
 
-def _angle_between(v1: np.ndarray, v2: np.ndarray) -> float:
-    n1 = float(np.linalg.norm(v1))
-    n2 = float(np.linalg.norm(v2))
+def _signed_sagittal_angle(v_inf: np.ndarray, v_sup: np.ndarray) -> float:
+    """Signed sagittal bend angle (deg) from inferior tangent -> superior tangent in (fwd, up) plane.
+    Positive = posterior convexity (kyphotic/forward flexion: superior tilts anteriorly).
+    Negative = anterior convexity (lordotic/backward extension: superior tilts posteriorly).
+    """
+    n1 = float(np.linalg.norm(v_inf))
+    n2 = float(np.linalg.norm(v_sup))
     if n1 < 1e-6 or n2 < 1e-6:
         return 0.0
-    cos_t = float(np.clip(np.dot(v1, v2) / (n1 * n2), -1.0, 1.0))
-    return math.degrees(math.acos(cos_t))
+    a = v_inf / n1
+    b = v_sup / n2
+    # In (x=fwd, y=up), rotating from (0,1) toward (+1,0) is clockwise => cross = a.x*b.y - a.y*b.x < 0
+    # So anterior flexion (kyphosis) corresponds to -(a.x*b.y - a.y*b.x) > 0
+    cross_cw = float(a[1] * b[0] - a[0] * b[1])
+    dot = float(np.clip(a[0] * b[0] + a[1] * b[1], -1.0, 1.0))
+    return math.degrees(math.atan2(cross_cw, dot))
 
 
 def compute_posture_metrics(skeleton: PostureSkeleton3D) -> PostureMetrics:
@@ -58,20 +67,19 @@ def compute_posture_metrics(skeleton: PostureSkeleton3D) -> PostureMetrics:
     cva_deg = float(np.clip(cva_deg, 15.0, 85.0))
     head_forward_cm = horiz_fwd * 100.0
 
-    # 2. Thoracic Kyphosis (T4 -> T12 sagittal curvature angle)
+    # 2. Thoracic Kyphosis (signed: + = kyphotic flexion, - = thoracic extension)
     t4_up = verts["T4"].rotation_mat[:, 1]
     t12_up = verts["T12"].rotation_mat[:, 1]
-    # Project tangents onto subject sagittal plane (span of subj_fwd and world_up)
     t4_sag = np.array([np.dot(t4_up, subj_fwd), np.dot(t4_up, world_up)])
     t12_sag = np.array([np.dot(t12_up, subj_fwd), np.dot(t12_up, world_up)])
-    thoracic_kyphosis_deg = _angle_between(t4_sag, t12_sag)
+    thoracic_kyphosis_deg = _signed_sagittal_angle(t12_sag, t4_sag)
 
-    # 3. Lumbar Lordosis (L1 -> S1 sagittal curvature angle)
+    # 3. Lumbar Lordosis (positive = normal inward lordotic curve, negative = lumbar flexion/rounding)
     l1_up = verts["L1"].rotation_mat[:, 1]
     s1_up = verts["S1"].rotation_mat[:, 1]
     l1_sag = np.array([np.dot(l1_up, subj_fwd), np.dot(l1_up, world_up)])
     s1_sag = np.array([np.dot(s1_up, subj_fwd), np.dot(s1_up, world_up)])
-    lumbar_lordosis_deg = _angle_between(l1_sag, s1_sag)
+    lumbar_lordosis_deg = -_signed_sagittal_angle(s1_sag, l1_sag)
 
     # 4. Sagittal Vertical Axis (SVA): horizontal sagittal offset of C7 anterior to S1 (cm)
     p_s1 = verts["S1"].position_m
