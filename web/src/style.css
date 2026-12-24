@@ -50,16 +50,16 @@ button {
   display: none;
 }
 
-.panel-icon.when-minimized {
+.panel-icon.when-open {
   display: none;
 }
 
-#app.maximized .panel-icon.when-expanded {
-  display: none;
-}
-
-#app.maximized .panel-icon.portrait-only.when-minimized {
+#app.options-open .panel-icon.portrait-only.when-open {
   display: block;
+}
+
+#app.options-open .panel-icon.portrait-only.when-closed {
+  display: none;
 }
 
 /* ==========================================================================
@@ -146,14 +146,14 @@ button {
   right: 0;
   z-index: 25;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px 18px;
   background: linear-gradient(
     to bottom,
     rgba(3, 7, 17, 0.78) 0%,
-    rgba(3, 7, 17, 0.28) 65%,
+    rgba(3, 7, 17, 0.25) 62%,
     transparent 100%
   );
   pointer-events: none;
@@ -162,6 +162,76 @@ button {
 
 .top-bar > * {
   pointer-events: auto;
+}
+
+.top-right-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.capture-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quick-cap-btn {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+
+.quick-cap-btn:active {
+  transform: scale(0.95);
+}
+
+.quick-photo {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #e0f2fe;
+}
+
+.quick-record {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.48);
+  color: #fecaca;
+}
+
+.quick-record .rec-dot-svg {
+  color: #ef4444;
+}
+
+.quick-record.recording {
+  background: rgba(239, 68, 68, 0.42);
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+.quick-record.recording .rec-dot-svg {
+  animation: pulse-rec 1s infinite;
+}
+
+.quick-gallery {
+  background: rgba(20, 184, 166, 0.2);
+  border-color: rgba(20, 184, 166, 0.48);
+  color: #ccfbf1;
 }
 
 .brand-cluster {
@@ -234,6 +304,20 @@ button {
 
 .view-pill {
   color: var(--sky);
+}
+
+.ver-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(20, 184, 166, 0.16);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(20, 184, 166, 0.4);
+  color: #5eead4;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
 }
 
 .ver-pill {
@@ -378,9 +462,46 @@ button {
   pointer-events: auto;
 }
 
-.rail-header,
-.rail-layers {
+.rail-header {
   display: none;
+}
+
+.rail-layers {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rail-section-lbl {
+  display: none;
+}
+
+.layer-chips {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.layer-chip {
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-glass);
+  backdrop-filter: blur(12px);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.layer-chip.active {
+  border-color: rgba(20, 184, 166, 0.52);
+  background: rgba(20, 184, 166, 0.2);
+  color: #5eead4;
 }
 
 .cue-banner {
@@ -391,8 +512,8 @@ button {
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 7px 10px;
+  border-radius: 14px;
+  padding: 8px 10px;
   font-size: 12.5px;
 }
 
@@ -410,32 +531,96 @@ button {
 
 .cue-text {
   flex: 1;
-  color: #f1f5f9;
-  line-height: 1.32;
+  color: #f8fafc;
+  line-height: 1.38;
+  white-space: normal;
 }
 
-/* Portrait Horizontal Paged Metrics Carousel (zero Details dropdown) */
-.metrics-section {
+.diag-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.diag-toggle-btn.active {
+  background: rgba(20, 184, 166, 0.28);
+  border-color: var(--teal);
+  color: #5eead4;
+}
+
+/* Separated Diagnosis Drawer (ALL 8 diagnosis blocks visible at once when expanded!) */
+.diag-drawer {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#app.diag-open .diag-drawer {
+  display: flex;
+}
+
+.bioskel-strip {
+  background: rgba(20, 184, 166, 0.1);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(20, 184, 166, 0.3);
+  border-radius: 10px;
+  padding: 7px 9px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
-.metrics-pager {
+.bs-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  color: #5eead4;
+}
+
+.bs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px 10px;
+}
+
+.bs-item {
   display: flex;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
 }
 
-.metrics-pager::-webkit-scrollbar {
+.bs-item strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+/* Separated Options Drawer (View modes, Target, Heat, Layers — controlled independently by static Panel toggle) */
+.options-drawer {
   display: none;
+  flex-direction: column;
+  gap: 7px;
 }
 
-.metrics-page {
-  flex: 0 0 100%;
-  scroll-snap-align: start;
+#app.options-open .options-drawer {
+  display: flex;
+}
+
+.metrics-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
@@ -830,16 +1015,16 @@ button {
     display: block;
   }
 
-  .panel-icon.landscape-only.when-minimized {
+  .panel-icon.landscape-only.when-open {
     display: none;
   }
 
-  #app.maximized .panel-icon.landscape-only.when-expanded {
-    display: none;
-  }
-
-  #app.maximized .panel-icon.landscape-only.when-minimized {
+  #app.options-open .panel-icon.landscape-only.when-open {
     display: block;
+  }
+
+  #app.options-open .panel-icon.landscape-only.when-closed {
+    display: none;
   }
 
   .workspace {
@@ -868,7 +1053,8 @@ button {
     bottom: 16px;
   }
 
-  .clinical-dock {
+  /* When Options Panel is OPEN on wide desktop: full-height Right Clinical Side Rail */
+  #app.options-open .clinical-dock {
     position: static;
     width: clamp(336px, 27vw, 392px);
     height: 100%;
@@ -880,13 +1066,13 @@ button {
     pointer-events: auto;
   }
 
-  .dock-inner {
+  #app.options-open .dock-inner {
     max-width: none;
     min-height: 100%;
     gap: 12px;
   }
 
-  .rail-header {
+  #app.options-open .rail-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -906,65 +1092,49 @@ button {
     margin-top: 1px;
   }
 
-  .cue-banner {
+  #app.options-open .cue-banner {
     background: var(--card-solid);
     padding: 10px 12px;
     font-size: 13px;
   }
 
-  /* Flatten paged metrics into a clean full 2x4 grid on desktop */
-  .metrics-pager {
-    display: grid;
+  #app.options-open .metrics-grid {
     grid-template-columns: repeat(2, 1fr);
-    overflow: visible;
     gap: 8px;
   }
 
-  .metrics-page {
-    display: contents;
-  }
-
-  .pager-controls {
-    display: none;
-  }
-
-  .m-cell {
+  #app.options-open .m-cell {
     background: var(--card-solid);
     padding: 9px 11px;
     gap: 2px;
   }
 
-  .m-val {
+  #app.options-open .m-val {
     font-size: 18px;
   }
 
-  .control-row {
+  #app.options-open .control-row {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
   }
 
-  .seg-btn {
+  #app.options-open .seg-btn {
     height: 36px;
     font-size: 12.5px;
   }
 
-  .analysis-pills {
+  #app.options-open .analysis-pills {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 6px;
   }
 
-  .pill-toggle {
+  #app.options-open .pill-toggle {
     background: var(--card-solid);
   }
 
-  .capture-bar {
-    padding-top: 10px;
-    border-top: 1px solid rgba(148, 163, 184, 0.14);
-  }
-
-  .rail-layers {
+  #app.options-open .rail-layers {
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -974,6 +1144,7 @@ button {
   }
 
   .rail-section-lbl {
+    display: block;
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;

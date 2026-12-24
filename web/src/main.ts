@@ -60,7 +60,6 @@ const recLivePill = document.getElementById("rec-live-pill") as HTMLElement;
 const recLiveTime = document.getElementById("rec-live-time") as HTMLElement;
 const btnRecord = document.getElementById("btn-record") as HTMLButtonElement;
 const btnRecordLabel = document.getElementById("btn-record-label") as HTMLElement;
-const btnMaxRecord = document.getElementById("btn-max-record") as HTMLButtonElement;
 const capBadge = document.getElementById("cap-badge") as HTMLElement;
 
 // Offscreen canvases: prepCanvas holds current 60 FPS video frame; inferCanvas snapshots it for async WebGPU inference
@@ -89,8 +88,7 @@ const capturesStudio = new ClinicalCapturesStudio({
     recLivePill.classList.toggle("hidden", !recording);
     recLiveTime.textContent = formatTimer(elapsedSec);
     btnRecord.classList.toggle("recording", recording);
-    btnMaxRecord.classList.toggle("recording", recording);
-    btnRecordLabel.textContent = recording ? `Stop ${formatTimer(elapsedSec)}` : "Record";
+    btnRecordLabel.textContent = recording ? formatTimer(elapsedSec) : "Rec";
   },
 });
 
@@ -460,17 +458,13 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   const facingPill = document.getElementById("facing-pill")!;
   const cueInd = document.getElementById("cue-indicator")!;
   const cueText = document.getElementById("cue-text")!;
-  const maxDot = document.getElementById("max-cue-dot")!;
-  const maxCueText = document.getElementById("max-cue-text")!;
 
   if (!m.valid) {
     scoreDot.className = "score-dot";
     scoreVal.textContent = "--";
     facingPill.textContent = "Searching";
     cueInd.className = "cue-indicator warn";
-    maxDot.className = "cue-indicator warn";
     cueText.textContent = m.primaryCue;
-    maxCueText.textContent = m.primaryCue;
     framingGuide.classList.remove("hidden");
     framingText.textContent = "Stand 1.8–2.5 m back so head & hips are in view";
     return;
@@ -480,9 +474,7 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   scoreVal.textContent = String(m.postureScore);
   facingPill.textContent = `${m.facingLabel} · ${Math.round(m.facingAngleDeg)}°`;
   cueInd.className = `cue-indicator ${m.severity}`;
-  maxDot.className = `cue-indicator ${m.severity}`;
   cueText.textContent = m.primaryCue;
-  maxCueText.textContent = m.primaryCue;
 
   if (!hipsVisible && sourceMode !== "demo") {
     framingGuide.classList.remove("hidden");
@@ -662,7 +654,7 @@ function tick(nowMs: number): void {
 }
 
 // ============================================================================
-// Interactive Diagnosis Cards & Portrait Pager
+// Separated Diagnosis Drawer & Options Panel + Static Capture Actions
 // ============================================================================
 document.querySelectorAll<HTMLButtonElement>(".m-diag").forEach((card) => {
   card.addEventListener("click", () => {
@@ -671,50 +663,68 @@ document.querySelectorAll<HTMLButtonElement>(".m-diag").forEach((card) => {
   });
 });
 
-const metricsPager = document.getElementById("metrics-pager") as HTMLElement;
-const pagerDots = document.querySelectorAll<HTMLButtonElement>(".pager-dot");
-
-pagerDots.forEach((dot) => {
-  dot.addEventListener("click", () => {
-    const idx = Number(dot.dataset.page) || 0;
-    metricsPager.scrollTo({ left: idx * metricsPager.clientWidth, behavior: "smooth" });
-  });
-});
-
-metricsPager.addEventListener("scroll", () => {
-  const pageIdx = Math.round(metricsPager.scrollLeft / Math.max(metricsPager.clientWidth, 1));
-  pagerDots.forEach((d, i) => d.classList.toggle("active", i === pageIdx));
-});
-
-// ============================================================================
-// Captures, Recording & Photo Actions
-// ============================================================================
-document.getElementById("btn-snapshot")!.addEventListener("click", capturePhoto);
-document.getElementById("btn-max-photo")!.addEventListener("click", capturePhoto);
-btnRecord.addEventListener("click", toggleVideoRecord);
-btnMaxRecord.addEventListener("click", toggleVideoRecord);
-document.getElementById("btn-captures")!.addEventListener("click", () => capturesStudio.open());
-
-// ============================================================================
-// Maximize Panel Toggle (Orientation-Aware) & Native Fullscreen
-// ============================================================================
-const btnMaximize = document.getElementById("btn-maximize") as HTMLButtonElement;
+const btnToggleDiag = document.getElementById("btn-toggle-diag") as HTMLButtonElement;
+const btnPanelToggle = document.getElementById("btn-panel-toggle") as HTMLButtonElement;
 const btnFullscreen = document.getElementById("btn-fullscreen") as HTMLButtonElement;
 const iconFsEnter = document.getElementById("icon-fs-enter")!;
 const iconFsExit = document.getElementById("icon-fs-exit")!;
 
-function setMaximized(on: boolean): void {
-  appEl.classList.toggle("maximized", on);
-  btnMaximize.classList.toggle("active", on);
+function updateDockClearance(): void {
+  const diagOpen = appEl.classList.contains("diag-open");
+  const optsOpen = appEl.classList.contains("options-open");
+  let px = 82;
+  if (diagOpen && optsOpen) px = 278;
+  else if (diagOpen) px = 224;
+  else if (optsOpen) px = 148;
+  document.documentElement.style.setProperty("--dock-clearance", `${px}px`);
   requestAnimationFrame(() => threeViewer.resize());
 }
 
-btnMaximize.addEventListener("click", () => {
-  setMaximized(!appEl.classList.contains("maximized"));
+function setDiagnosisOpen(on: boolean): void {
+  appEl.classList.toggle("diag-open", on);
+  btnToggleDiag.classList.toggle("active", on);
+  updateDockClearance();
+}
+
+function setOptionsPanelOpen(on: boolean): void {
+  appEl.classList.toggle("options-open", on);
+  btnPanelToggle.classList.toggle("active", on);
+  updateDockClearance();
+}
+
+// Default: On wide landscape desktop show Diagnosis + Options Side Rail; on portrait phone start clean (Diagnosis collapsed, Options closed or open -> open for quick view switcher, 1 tap to hide!)
+const isWideLandscape = window.matchMedia("(min-width: 860px) and (min-aspect-ratio: 11/10)").matches;
+setDiagnosisOpen(isWideLandscape);
+setOptionsPanelOpen(isWideLandscape);
+
+btnToggleDiag.addEventListener("click", () => {
+  setDiagnosisOpen(!appEl.classList.contains("diag-open"));
+  btnToggleDiag.blur();
 });
-document.getElementById("btn-exit-maximize")!.addEventListener("click", () => setMaximized(false));
+
+btnPanelToggle.addEventListener("click", () => {
+  setOptionsPanelOpen(!appEl.classList.contains("options-open"));
+  btnPanelToggle.blur();
+});
+
 arCanvas.addEventListener("dblclick", () => {
-  if (sourceMode !== "idle") setMaximized(!appEl.classList.contains("maximized"));
+  if (sourceMode !== "idle") setOptionsPanelOpen(!appEl.classList.contains("options-open"));
+});
+
+// Static Top-Right Capture Controls (no duplicates anywhere else)
+const btnSnapshot = document.getElementById("btn-snapshot") as HTMLButtonElement;
+const btnCaptures = document.getElementById("btn-captures") as HTMLButtonElement;
+btnSnapshot.addEventListener("click", () => {
+  capturePhoto();
+  btnSnapshot.blur();
+});
+btnRecord.addEventListener("click", () => {
+  toggleVideoRecord();
+  btnRecord.blur();
+});
+btnCaptures.addEventListener("click", () => {
+  capturesStudio.open();
+  btnCaptures.blur();
 });
 
 function isNativeFullscreen(): boolean {
@@ -757,30 +767,63 @@ async function toggleFullscreen(): Promise<void> {
       syncFullscreenUI();
       return;
     } catch {
-      // Fall through to Maximize Mode if browser restricts fullscreen
+      // Fall through if browser restricts fullscreen
     }
   }
 
-  setMaximized(!appEl.classList.contains("maximized"));
+  // Fallback on iOS Safari: close both panels for maximum camera view
+  const anyOpen = appEl.classList.contains("options-open") || appEl.classList.contains("diag-open");
+  setOptionsPanelOpen(!anyOpen);
+  if (anyOpen) setDiagnosisOpen(false);
 }
 
-btnFullscreen.addEventListener("click", () => void toggleFullscreen());
+btnFullscreen.addEventListener("click", () => {
+  void toggleFullscreen();
+  btnFullscreen.blur();
+});
 document.addEventListener("fullscreenchange", syncFullscreenUI);
 document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
 
+function anyModalOpen(): boolean {
+  const diagOpen = !document.getElementById("diagnosis-modal")?.classList.contains("hidden");
+  const capOpen = !document.getElementById("captures-modal")?.classList.contains("hidden");
+  const setOpen = !settingsSheet.classList.contains("hidden");
+  const startOpen = !startOverlay.classList.contains("hidden");
+  return diagOpen || capOpen || setOpen || startOpen;
+}
+
 window.addEventListener("keydown", (ev) => {
-  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
-  if (ev.key === "m" || ev.key === "M") {
-    setMaximized(!appEl.classList.contains("maximized"));
-  } else if (ev.key === "f" || ev.key === "F") {
-    void toggleFullscreen();
-  } else if (ev.key === " " && targetHz === -1 && sourceMode !== "idle") {
-    ev.preventDefault();
-    manualCapturePending = true;
-  } else if (ev.key === "Escape") {
+  if (
+    ev.target instanceof HTMLInputElement ||
+    ev.target instanceof HTMLSelectElement ||
+    ev.target instanceof HTMLTextAreaElement
+  ) {
+    return;
+  }
+
+  if (ev.key === "Escape") {
     diagnosisModal.close();
     capturesStudio.close();
     settingsSheet.classList.add("hidden");
+    return;
+  }
+
+  if (anyModalOpen()) return;
+
+  if (ev.code === "Space" && sourceMode !== "idle") {
+    ev.preventDefault();
+    capturePhoto();
+  } else if (ev.key === "Enter" && sourceMode !== "idle") {
+    ev.preventDefault();
+    toggleVideoRecord();
+  } else if (ev.key === "d" || ev.key === "D") {
+    setDiagnosisOpen(!appEl.classList.contains("diag-open"));
+  } else if (ev.key === "m" || ev.key === "M") {
+    setOptionsPanelOpen(!appEl.classList.contains("options-open"));
+  } else if (ev.key === "f" || ev.key === "F") {
+    void toggleFullscreen();
+  } else if ((ev.key === "a" || ev.key === "A") && targetHz === -1 && sourceMode !== "idle") {
+    manualCapturePending = true;
   }
 });
 
