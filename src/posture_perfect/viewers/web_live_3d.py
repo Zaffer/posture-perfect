@@ -4,13 +4,12 @@ Works cleanly on Wayland/Linux without GUI library conflicts, allows 360-degree 
 inspection of all 24 vertebrae + ribs + pelvis + limbs, AND supports hot-swapping estimators live!
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import json
 import threading
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import cv2
 
@@ -308,16 +307,24 @@ fetch('/api/plugins').then(r => r.json()).then(data => {
   });
 });
 
-// Connect WebSocket
+// Connect WebSocket with automatic retry while server initializes
 const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-const ws = new WebSocket(`${wsProto}//${location.host}/ws`);
-ws.onmessage = (ev) => {
-  const msg = JSON.parse(ev.data);
-  if (msg.jpeg_b64) document.getElementById('ar-img').src = 'data:image/jpeg;base64,' + msg.jpeg_b64;
-  rebuildSkeleton(msg.skeleton);
-  updateMetrics(msg.metrics, msg.estimator, msg.total_ms);
-};
-ws.onclose = () => { document.getElementById('dot').style.background = '#ef4444'; };
+function connectWS() {
+  const ws = new WebSocket(`${wsProto}//${location.host}/ws`);
+  ws.onopen = () => { document.getElementById('dot').style.background = '#22c55e'; };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.jpeg_b64) document.getElementById('ar-img').src = 'data:image/jpeg;base64,' + msg.jpeg_b64;
+    rebuildSkeleton(msg.skeleton);
+    updateMetrics(msg.metrics, msg.estimator, msg.total_ms);
+  };
+  ws.onclose = () => {
+    document.getElementById('dot').style.background = '#f59e0b';
+    setTimeout(connectWS, 1000);
+  };
+  ws.onerror = () => ws.close();
+}
+connectWS();
 
 window.addEventListener('resize', () => {
   camera.aspect = wrap.clientWidth / Math.max(wrap.clientHeight, 1);
@@ -346,9 +353,10 @@ class WebLive3DViewer(Viewer):
         port: int = 8765,
         jpeg_quality: int = 78,
         on_swap_estimator: Callable[[str], None] | None = None,
+        start_server: bool = True,
     ) -> None:
         import uvicorn
-        from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+        from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
         from fastapi.responses import HTMLResponse
 
         self.host = host
@@ -360,10 +368,15 @@ class WebLive3DViewer(Viewer):
         self._stop = False
 
         app = FastAPI(title="Posture Perfect Live 3D Workbench")
+        self.app = app
 
         @app.get("/", response_class=HTMLResponse)
         async def index() -> str:
             return _HTML_PAGE
+
+        @app.get("/favicon.ico", include_in_schema=False)
+        async def favicon() -> Response:
+            return Response(status_code=204)
 
         @app.get("/api/plugins")
         async def get_plugins() -> dict[str, list[str]]:
@@ -393,10 +406,12 @@ class WebLive3DViewer(Viewer):
                 return
 
         self._config = uvicorn.Config(app, host=host, port=port, log_level="warning")
-        self._server = uvicorn.Server(self._config)
-        self._thread = threading.Thread(target=self._server.run, daemon=True)
-        self._thread.start()
-        print(f"\n[Posture Perfect] Live 3D + AR Workbench running at: http://{host}:{port}\n")
+        self._server = uvicorn.Server(self._config) if start_server else None
+        self._thread = None
+        if self._server is not None:
+            self._thread = threading.Thread(target=self._server.run, daemon=True)
+            self._thread.start()
+            print(f"\n[Posture Perfect] Live 3D + AR Workbench running at: http://{host}:{port}\n")
 
     def show(self, output: PipelineOutput) -> bool:
         if self._stop:
