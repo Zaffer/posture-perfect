@@ -79,12 +79,14 @@ class OneEuroPoseFilter(PoseFilter):
         self._f2d: dict[str, _OneEuroVec] = {}
         self._fspine3d: dict[str, _OneEuroVec] = {}
         self._fspine2d: dict[str, _OneEuroVec] = {}
+        self._fmarkers3d: dict[str, _OneEuroVec] = {}
 
     def reset(self) -> None:
         self._f3d.clear()
         self._f2d.clear()
         self._fspine3d.clear()
         self._fspine2d.clear()
+        self._fmarkers3d.clear()
 
     def _filter_map(
         self,
@@ -120,6 +122,13 @@ class OneEuroPoseFilter(PoseFilter):
             ),
             spine_2d=self._filter_map(
                 estimate.spine_2d, self._fspine2d, self.min_cutoff_2d, self.beta_2d, timestamp_s
+            ),
+            anatomical_markers_3d=self._filter_map(
+                estimate.anatomical_markers_3d,
+                self._fmarkers3d,
+                self.min_cutoff_3d,
+                self.beta_3d,
+                timestamp_s,
             ),
             is_camera_space=estimate.is_camera_space,
             inference_ms=estimate.inference_ms,

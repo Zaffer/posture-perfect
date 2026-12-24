@@ -88,10 +88,19 @@ def compute_posture_metrics(skeleton: PostureSkeleton3D) -> PostureMetrics:
     # 5. Lateral spine shift (C7 coronal shift relative to S1, cm)
     lateral_spine_shift_cm = float(np.dot(p_c7 - p_s1, subj_right)) * 100.0
 
-    # 6. Pelvic tilt (deviation of S1/pelvis superior axis from gravity in sagittal plane)
-    pelvis_tilt_deg = math.degrees(math.atan2(float(np.dot(s1_up, subj_fwd)), max(float(np.dot(s1_up, world_up)), 1e-4)))
+    # 6. Pelvic tilt (deviation of pelvis superior axis from gravity in sagittal plane:
+    # + = anterior pelvic tilt, - = posterior pelvic tilt)
+    if "pelvis" in skeleton.bones:
+        pelv_up = skeleton.bones["pelvis"].rotation_mat[:, 1]
+    else:
+        pelv_up = s1_up
+    pelvis_tilt_deg = math.degrees(
+        math.atan2(float(np.dot(pelv_up, subj_fwd)), max(float(np.dot(pelv_up, world_up)), 1e-4))
+    )
 
     # 7. Coronal obliquities (Shoulders, Hips, Head)
+    # Only flag coronal obliquity when subject isn't in pure side profile (far shoulder occluded)
+    is_side_profile = 55.0 <= abs(facing_angle_deg) <= 125.0
     shoulder_obliquity_deg = None
     if "left_shoulder" in j3 and "right_shoulder" in j3:
         d = j3["left_shoulder"] - j3["right_shoulder"]
@@ -123,11 +132,11 @@ def compute_posture_metrics(skeleton: PostureSkeleton3D) -> PostureMetrics:
     if abs(sva_cm) > 5.0:
         flags.append(f"Sagittal Shift (SVA {sva_cm:+.1f} cm)")
         penalty += min(20.0, (abs(sva_cm) - 5.0) * 2.0)
-    if shoulder_obliquity_deg is not None and abs(shoulder_obliquity_deg) > 4.0:
+    if not is_side_profile and shoulder_obliquity_deg is not None and abs(shoulder_obliquity_deg) > 4.0:
         side = "Left" if shoulder_obliquity_deg > 0 else "Right"
         flags.append(f"{side} Shoulder Elevated ({abs(shoulder_obliquity_deg):.1f}°)")
         penalty += min(15.0, (abs(shoulder_obliquity_deg) - 4.0) * 1.5)
-    if head_tilt_deg is not None and abs(head_tilt_deg) > 6.0:
+    if not is_side_profile and head_tilt_deg is not None and abs(head_tilt_deg) > 6.0:
         flags.append(f"Lateral Head Tilt ({head_tilt_deg:+.1f}°)")
         penalty += min(10.0, (abs(head_tilt_deg) - 6.0) * 1.0)
 

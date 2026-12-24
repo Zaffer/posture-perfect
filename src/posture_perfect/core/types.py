@@ -89,9 +89,11 @@ class RawEstimate:
     joints_3d: dict[str, np.ndarray] = field(default_factory=dict)
     joints_2d: dict[str, np.ndarray] = field(default_factory=dict)
     confidences: dict[str, float] = field(default_factory=dict)
-    # Optional explicit vertebral chain landmarks (e.g., from SpinePose / SIMSPINE)
+    # Optional explicit vertebral chain landmarks (e.g., from SpinePose / SIMSPINE / NLF)
     spine_2d: dict[str, np.ndarray] = field(default_factory=dict)
     spine_3d: dict[str, np.ndarray] = field(default_factory=dict)
+    # Optional dense optical-mocap anatomical markers (e.g., NLF bml_movi_87: lasis, lpsis, sternum, backneck, scapulae)
+    anatomical_markers_3d: dict[str, np.ndarray] = field(default_factory=dict)
     is_camera_space: bool = False
     inference_ms: float = 0.0
     metadata: dict[str, Any] = field(default_factory=dict)

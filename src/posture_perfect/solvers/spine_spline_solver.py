@@ -317,20 +317,50 @@ class SpineSplineSolver(SkeletonSolver):
                 w_side = float(np.clip((0.55 - frontal_ratio) / 0.35, 0.0, 0.85))
                 thorax_fwd = _unit((1.0 - w_side) * thorax_fwd + w_side * side_cue, side_cue)
 
+        # Gather direct optical-mocap anatomical markers if supplied (e.g., NLF bml_movi_87!)
+        mk = estimate.anatomical_markers_3d
+
         # Orthogonalize thorax_fwd against trunk_up and recompute consistent shoulder_right
+        if all(k in mk for k in ("clavicle", "sternum", "backneck", "upperback")):
+            ant_chest = 0.5 * (mk["clavicle"] + mk["sternum"])
+            post_back = 0.5 * (mk["backneck"] + mk["upperback"])
+            direct_fwd = ant_chest - post_back
+            if float(np.linalg.norm(direct_fwd)) > 0.06:
+                thorax_fwd = _unit(direct_fwd, thorax_fwd)
+
         thorax_fwd = _unit(thorax_fwd - np.dot(thorax_fwd, trunk_up) * trunk_up, thorax_fwd)
         shoulder_right = _unit(np.cross(thorax_fwd, trunk_up), shoulder_right)
 
         head_fwd = head_fwd_obs_vec if head_fwd_obs_vec is not None else thorax_fwd
-        if float(np.dot(head_fwd, thorax_fwd)) < -0.35 and frontal_ratio < 0.5:
+        if all(k in mk for k in ("lfronthead", "rfronthead", "lbackhead", "rbackhead")):
+            hf_mk = 0.5 * (mk["lfronthead"] + mk["rfronthead"]) - 0.5 * (mk["lbackhead"] + mk["rbackhead"])
+            if float(np.linalg.norm(hf_mk)) > 0.05:
+                head_fwd = _unit(hf_mk, head_fwd)
+        elif float(np.dot(head_fwd, thorax_fwd)) < -0.35 and frontal_ratio < 0.5:
             head_fwd = thorax_fwd
 
+        # True clinical pelvic orientation from ASIS & PSIS optical markers when available!
         pelvis_up = trunk_up
         pelvis_right = _unit(pelvis_right_hint, shoulder_right)
-        pelvis_fwd = _unit(np.cross(pelvis_up, pelvis_right), thorax_fwd)
-        if float(np.dot(pelvis_fwd, thorax_fwd)) < 0.0:
-            pelvis_fwd = thorax_fwd
-            pelvis_right = _unit(np.cross(pelvis_fwd, pelvis_up), shoulder_right)
+        if all(k in mk for k in ("lasis", "rasis", "lpsis", "rpsis")):
+            mid_asis = 0.5 * (mk["lasis"] + mk["rasis"])
+            mid_psis = 0.5 * (mk["lpsis"] + mk["rpsis"])
+            pelvis_fwd_raw = _unit(mid_asis - mid_psis, thorax_fwd)
+            pelvis_right = _unit(mk["rasis"] - mk["lasis"], shoulder_right)
+            # True anatomical pelvis superior axis perpendicular to ASIS-PSIS plane!
+            # Cross(pelvis_right, pelvis_fwd) points superiorly (-Y in OpenCV)!
+            # Check: right=(-1,0,0), fwd=(0,0,-1) => cross(right, fwd) = (0, -1, 0) = UP!
+            pelvis_up_raw = _unit(np.cross(pelvis_right, pelvis_fwd_raw), trunk_up)
+            if float(np.dot(pelvis_up_raw, trunk_up)) > 0.3:
+                pelvis_up = pelvis_up_raw
+                pelvis_fwd = _unit(np.cross(pelvis_up, pelvis_right), pelvis_fwd_raw)
+            else:
+                pelvis_fwd = _unit(pelvis_fwd_raw, thorax_fwd)
+        else:
+            pelvis_fwd = _unit(np.cross(pelvis_up, pelvis_right), thorax_fwd)
+            if float(np.dot(pelvis_fwd, thorax_fwd)) < 0.0:
+                pelvis_fwd = thorax_fwd
+                pelvis_right = _unit(np.cross(pelvis_fwd, pelvis_up), shoulder_right)
 
         # Build canonical frames [col0=right, col1=up, col2=anterior_fwd]
         R_pelvis = np.column_stack([
@@ -439,8 +469,17 @@ class SpineSplineSolver(SkeletonSolver):
         rib_curves_3d: list[np.ndarray] = []
         t1_pos = vertebrae[17].position_m
         t10_pos = vertebrae[8].position_m
-        sternum_top = t1_pos + 0.125 * self.height_scale * thorax_fwd - 0.03 * self.height_scale * trunk_up
-        sternum_bot = t10_pos + 0.145 * self.height_scale * thorax_fwd + 0.03 * self.height_scale * trunk_up
+        if "clavicle" in mk and "sternum" in mk:
+            sternum_top = mk["clavicle"].copy()
+            sternum_bot = mk["sternum"].copy()
+            # Measure subject's real anterior-posterior chest depth from spine to sternum!
+            t5_pos = vertebrae[13].position_m
+            measured_ap = float(np.dot(0.5 * (sternum_top + sternum_bot) - t5_pos, thorax_fwd))
+            ap_scale = float(np.clip(measured_ap / 0.145, 0.72, 1.35))
+        else:
+            sternum_top = t1_pos + 0.125 * self.height_scale * thorax_fwd - 0.03 * self.height_scale * trunk_up
+            sternum_bot = t10_pos + 0.145 * self.height_scale * thorax_fwd + 0.03 * self.height_scale * trunk_up
+            ap_scale = self.height_scale
 
         # Rib cage lateral half-widths and AP depths for T12 (idx 6) up to T1 (idx 17)
         # Order: idx 6=T12, 7=T11, ..., 17=T1 (rib_num = 18 - idx => 12 down to 1)
@@ -458,7 +497,7 @@ class SpineSplineSolver(SkeletonSolver):
             rib_num = 18 - idx  # 12..1
             v = vertebrae[idx]
             rx = rib_width_profile[rib_num] * chest_scale
-            rz = rib_depth_profile[rib_num] * chest_scale
+            rz = rib_depth_profile[rib_num] * ap_scale
             # Floating ribs (11, 12) wrap only ~55-68% around laterally; true/false ribs (1-10) wrap to sternum
             max_theta = np.pi * (0.55 if rib_num == 12 else (0.68 if rib_num == 11 else 0.96))
             thetas = np.linspace(0.0, max_theta, 9)
@@ -505,40 +544,53 @@ class SpineSplineSolver(SkeletonSolver):
             confidence=confs.get("left_hip", 0.5) if hips_visible else 0.3,
         )
 
-        # Posterior triangular Scapulae riding on posterior thoracic cage (T2-T7 levels)
+        # Posterior triangular Scapulae riding flush on the posterior thoracic ribcage (T2-T7)
         t2_p = vertebrae[16].position_m
         t7_p = vertebrae[11].position_m
         t_r = R_thorax[:, 0]
         t_f = R_thorax[:, 2]
+        # Keep scapulae anatomically flush (~1.5-2.0cm posterior to T2-T7 vertebral bodies)
         scapula_polys: dict[str, np.ndarray] = {
             "left_scapula": np.vstack([
-                ls - 0.025 * self.height_scale * t_f,  # acromion
-                t2_p - 0.055 * chest_scale * t_r - 0.028 * self.height_scale * t_f,  # superior medial angle
-                t7_p - 0.068 * chest_scale * t_r - 0.022 * self.height_scale * t_f,  # inferior angle
+                ls - 0.020 * self.height_scale * t_f,  # acromion
+                t2_p - 0.052 * chest_scale * t_r - 0.018 * self.height_scale * t_f,  # superior medial angle
+                t7_p - 0.064 * chest_scale * t_r - 0.014 * self.height_scale * t_f,  # inferior angle
             ]),
             "right_scapula": np.vstack([
-                rs - 0.025 * self.height_scale * t_f,
-                t2_p + 0.055 * chest_scale * t_r - 0.028 * self.height_scale * t_f,
-                t7_p + 0.068 * chest_scale * t_r - 0.022 * self.height_scale * t_f,
+                rs - 0.020 * self.height_scale * t_f,
+                t2_p + 0.052 * chest_scale * t_r - 0.018 * self.height_scale * t_f,
+                t7_p + 0.064 * chest_scale * t_r - 0.014 * self.height_scale * t_f,
             ]),
         }
 
-        # Pelvis ring outline (closed polyline of iliac crests, ASIS, symphysis, PSIS, sacrum)
+        # Pelvis ring outline (use real ASIS/PSIS optical markers when present!)
         pr = R_pelvis[:, 0]
         pu = R_pelvis[:, 1]
         pf = R_pelvis[:, 2]
         hw = hip_width * 0.62
-        pelvis_ring = np.vstack([
-            p_s1,
-            mid_hip + hw * 0.82 * pr + 0.065 * self.height_scale * pu - 0.03 * self.height_scale * pf,
-            mid_hip + hw * 1.05 * pr + 0.035 * self.height_scale * pu + 0.055 * self.height_scale * pf,
-            mid_hip + hw * 0.55 * pr - 0.055 * self.height_scale * pu + 0.055 * self.height_scale * pf,
-            mid_hip - 0.065 * self.height_scale * pu + 0.065 * self.height_scale * pf,
-            mid_hip - hw * 0.55 * pr - 0.055 * self.height_scale * pu + 0.055 * self.height_scale * pf,
-            mid_hip - hw * 1.05 * pr + 0.035 * self.height_scale * pu + 0.055 * self.height_scale * pf,
-            mid_hip - hw * 0.82 * pr + 0.065 * self.height_scale * pu - 0.03 * self.height_scale * pf,
-            p_s1,
-        ])
+        if all(k in mk for k in ("lasis", "rasis", "lpsis", "rpsis")):
+            symph = 0.5 * (mk["lasis"] + mk["rasis"]) - 0.085 * self.height_scale * pu
+            pelvis_ring = np.vstack([
+                p_s1,
+                mk["rpsis"],
+                mk["rasis"],
+                symph,
+                mk["lasis"],
+                mk["lpsis"],
+                p_s1,
+            ])
+        else:
+            pelvis_ring = np.vstack([
+                p_s1,
+                mid_hip + hw * 0.82 * pr + 0.065 * self.height_scale * pu - 0.03 * self.height_scale * pf,
+                mid_hip + hw * 1.05 * pr + 0.035 * self.height_scale * pu + 0.055 * self.height_scale * pf,
+                mid_hip + hw * 0.55 * pr - 0.055 * self.height_scale * pu + 0.055 * self.height_scale * pf,
+                mid_hip - 0.065 * self.height_scale * pu + 0.065 * self.height_scale * pf,
+                mid_hip - hw * 0.55 * pr - 0.055 * self.height_scale * pu + 0.055 * self.height_scale * pf,
+                mid_hip - hw * 1.05 * pr + 0.035 * self.height_scale * pu + 0.055 * self.height_scale * pf,
+                mid_hip - hw * 0.82 * pr + 0.065 * self.height_scale * pu - 0.03 * self.height_scale * pf,
+                p_s1,
+            ])
 
         # Limb bones
         for bone_name, j0, j1, rad, region in LIMB_BONE_SPECS:
@@ -580,6 +632,25 @@ class SpineSplineSolver(SkeletonSolver):
     ) -> tuple[np.ndarray, np.ndarray] | None:
         """If the estimator supplied explicit spinal landmarks (e.g., SpinePose 9 spine points),
         map them into camera-space 3D knots along [0.0..1.0]."""
+        # If the estimator supplies true metric 3D camera-space internal spine joints (e.g., NLF's
+        # SMPL+head_30 spine: pelv -> bell -> spin -> thor -> neck -> head) WITHOUT a denser 2D spine
+        # override, use the true 3D curve directly so sagittal curvature is captured even in front/back views!
+        if (
+            estimate.is_camera_space
+            and estimate.spine_3d
+            and len(estimate.spine_3d) >= 5
+            and len(estimate.spine_2d) <= len(estimate.spine_3d)
+        ):
+            items = sorted(estimate.spine_3d.items(), key=lambda kv: kv[0])
+            pts = np.asarray([v for _, v in items], dtype=np.float64)
+            pts = pts[np.argsort(-pts[:, 1])]
+            if float(pts[0, 1]) > float(pts[-1, 1]) + 0.12:
+                keep = np.concatenate([[True], np.linalg.norm(np.diff(pts, axis=0), axis=1) >= 0.035])
+                pts = pts[keep]
+                if len(pts) >= 4:
+                    cum = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+                    return cum / max(float(cum[-1]), 1e-6), pts
+
         # Prefer exact 2D-unprojected spine along the aligned body depth whenever spine_2d is present,
         # parameterized by true cumulative 3D arc length (prevents S1/L5 loop-de-loops when
         # SpineTrack's hip and spine_01 keypoints sit very close together).

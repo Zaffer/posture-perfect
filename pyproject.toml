@@ -33,6 +33,10 @@ spinepose = [
     "onnxruntime-gpu>=1.19",
     "nvidia-curand>=10.3",
 ]
+nlf = [
+    "torch>=2.7,<2.10",
+    "torchvision>=0.22,<0.25",
+]
 web = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",

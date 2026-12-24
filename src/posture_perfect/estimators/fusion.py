@@ -48,13 +48,15 @@ class FusionEstimator(PoseEstimator):
             joints_2d=dict(body_est.joints_2d),
             confidences=dict(body_est.confidences),
             spine_2d=dict(spine_est.spine_2d) if spine_est.detected else dict(body_est.spine_2d),
-            spine_3d=dict(spine_est.spine_3d) if spine_est.detected else dict(body_est.spine_3d),
+            spine_3d=dict(spine_est.spine_3d) if (spine_est.detected and spine_est.spine_3d) else dict(body_est.spine_3d),
+            anatomical_markers_3d=dict(body_est.anatomical_markers_3d),
             is_camera_space=body_est.is_camera_space,
             inference_ms=body_est.inference_ms + spine_est.inference_ms,
             metadata={
                 "body_ms": round(body_est.inference_ms, 2),
                 "spine_ms": round(spine_est.inference_ms, 2),
                 "spine_kpts": len(spine_est.spine_2d) if spine_est.detected else 0,
+                "markers_3d": len(body_est.anatomical_markers_3d),
             },
         )
         return merged
@@ -62,3 +64,17 @@ class FusionEstimator(PoseEstimator):
     def close(self) -> None:
         self.body.close()
         self.spine.close()
+
+
+@register_estimator("fusion_nlf")
+class FusionNLFEstimator(FusionEstimator):
+    """Best-of-breed hybrid: NLF metric 3D optical-mocap body/pelvis/ribcage + SpinePose 9-point spine."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            body_estimator="nlf",
+            body_kwargs={"device": "cuda", "num_aug": 1},
+            spine_estimator="spinepose",
+            spine_kwargs={"mode": "large", "enable_lifting": False, "device": "cuda"},
+        )
+        self._label = "fusion_nlf(nlf+spinepose)"
