@@ -1,56 +1,52 @@
 # Posture Perfect
 
-Real-time 3D anatomical skeleton & spine posture research workbench (Python-first for rapid experimentation, architected to port cleanly to WebGPU/Three.js).
+Real-time 3D anatomical skeleton & spine posture research workbench (Python-first on RTX GPU for rapid SOTA experimentation, architected to port cleanly to WebGPU/Three.js).
 
-> See [RESEARCH.md](RESEARCH.md) and `/research/` for our full Phase 0 survey of cutting-edge 3D skeleton, biomechanical spine, and browser inference methods.
+> See [RESEARCH.md](RESEARCH.md) and `/research/` for our full Phase 0 survey of cutting-edge 3D skeleton, biomechanical spine, and browser inference methods, and [experiments/OVERNIGHT_BENCHMARK.md](experiments/OVERNIGHT_BENCHMARK.md) for quantitative head-to-head RTX 4090 results across all 7 estimators.
 
 ## Architecture (Built for Composability & Research)
 
-Every stage of the pipeline is an isolated, hot-swappable plugin registered via `posture_perfect.core.registry` and wired by YAML configs in `configs/` or CLI flags:
+Every stage of the pipeline is an isolated, hot-swappable plugin registered via `posture_perfect.core.registry` and wired by YAML configs in `configs/` or live in the browser UI:
 
 ```text
 FrameSource  ──►  PoseEstimator  ──►  PoseFilter  ──►  SkeletonSolver  ──►  PostureMetrics  ──►  Viewer
- (webcam,         (mediapipe,         (one_euro,       (spine_spline       (CVA, kyphosis,       (web_live_3d,
-  video_file)      rtmw3d,             noop)            24-vertebra         lordosis, SVA,        opencv_ar,
-                   spinepose,                           pelvis+ribs+        pelvic tilt,          headless_dump)
-                   nlf, fusion, ...)                    scapulae rig)       coronal balance)
+ (webcam,         (nlf, fusion_nlf,   (one_euro,       (spine_spline       (CVA, kyphosis,       (web_live_3d,
+  video_file       nlf_smpl,           noop)            24-vertebra         lordosis, SVA,        opencv_ar,
+  w/ pause/seek)   spinepose, rtmw3d,                   ASIS/PSIS pelvis,   pelvic tilt,          headless_dump)
+                   fusion, mediapipe)                   24 ribs, scapulae)  coronal balance)
 ```
 
-### Repository Structure
-- `RESEARCH.md` & `research/` — Phase 0 SOTA literature survey, benchmarks, and 29 reference figures/diagrams.
-- `configs/` — Declarative YAML presets to swap estimators, filters, solvers, and viewers without touching code.
-- `src/posture_perfect/core/` — Typed data contracts (`Frame`, `RawEstimate`, `PostureSkeleton3D`, `PostureMetrics`), anatomical topology, plugin registry, and pipeline orchestrator.
-- `src/posture_perfect/sources/` — Swappable camera & recorded video sources (V4L2/Logitech BRIO, MP4 replay).
-- `src/posture_perfect/estimators/` — Isolated 3D pose, mesh, and spine model adapters (`mediapipe`, `rtmw3d`, `spinepose`, `nlf`, `fusion`).
-- `src/posture_perfect/filters/` — Temporal stabilizers (`one_euro`, `noop`).
-- `src/posture_perfect/solvers/` — Biomechanical posture skeleton solvers (`spine_spline`: 24 coupled vertebrae C1–C7 / T1–T12 / L1–L5 + sacrum/pelvis + thoracic cage + clavicles/scapulae + limbs).
-- `src/posture_perfect/metrics/` — Clinical sagittal & coronal posture metrics (CVA, Thoracic Kyphosis, Lumbar Lordosis, SVA, Pelvic Tilt, Obliquity).
-- `src/posture_perfect/viewers/` — Live interactive Three.js + video AR web viewer (`web_live_3d`), OpenCV AR overlay (`opencv_ar`), and automated headless benchmark dumper (`headless_dump`).
-- `experiments/` — Scratchpad for A/B evaluations and exploratory scripts.
-- `tests/` — Fast unit tests for geometry, spine solver, filters, and metrics.
+### Registered Estimators (Hot-Swappable Live in Browser)
+| Estimator | Tech / Backbone | Key Capabilities |
+| :--- | :--- | :--- |
+| **`nlf`** *(Recommended Default)* | NeurIPS '24 Neural Localizer Fields v0.3.2 (PyTorch CUDA) | ~55–60 FPS on RTX 4090; **87 BML-MoVi optical-mocap markers** (`lasis`/`rasis`/`lpsis`/`rpsis` pelvic tilt, `sternum`, `clavicle`, `backneck`, `upperback`, `scapulae`) + SMPL+head_30 joints in true metric 3D camera space |
+| **`fusion_nlf`** | `nlf` + `spinepose` | ~30 FPS on RTX 4090; combines NLF's 3D pelvis/ribcage/depth with SpinePose's 9 explicit vertebral chain landmarks (best for scoliosis / lateral bend tracking) |
+| **`nlf_smpl`** | NLF v0.3.2 Embedded SMPL Fitter | ~25 FPS on RTX 4090; outputs parametric SMPL 24 joints + live translucent **3D body surface cloud** wrapping the skeleton |
+| **`spinepose`** | DFKI SpinePose 2.1 (`SpineTrack-37`, ONNX CUDA) | ~45–50 FPS; 9 explicit vertebral keypoints (`hip -> spine_01..05 -> neck -> neck_02..03`) + 3D lifting |
+| **`rtmw3d`** | OpenMMLab RTMW3D-X (133 whole-body 3D kpts, ONNX CUDA) | ~45–50 FPS; Apache 2.0 WebGPU-portable candidate with yaw-invariant torso depth |
+| **`fusion`** | `rtmw3d` + `spinepose` | ~27 FPS; Apache/open ONNX hybrid combining 133 whole-body keypoints + 9 spine points |
+| **`mediapipe`** | MediaPipe Pose Landmarker (33 3D landmarks) | ~28 FPS CPU; zero-GPU mobile fallback |
+
+### Interactive 3D Workbench Features (`web_live_3d`)
+- **In-browser Source Switcher:** Toggle seamlessly between **Live Webcam** and any recorded clip in `recordings/` without restarting.
+- **Video Playback Scrubber:** Pause (`⏸`), step frame-by-frame (`⏮ -1 / ⏭ +1`), and scrub any recorded clip while orbiting the 3D skeleton and hot-swapping estimators on the frozen frame!
+- **Camera Controls:** Live `↺ 90°` / `↻ 90°` portrait rotation (preserving exact lens focal length), horizontal `Mirror`, and `● Rec / ■ Stop` clean raw MP4 capture.
+- **Sculpted 3D Anatomical Viewer:** Individual 3D vertebrae + intervertebral discs + spinous & transverse processes, curved `TubeGeometry` 24-rib cage & pelvic ring, Phase II **`Target Ghost`** neutral spine + 3D corrective arrows, live **`Heatmap`** deviation coloring, and **`Skin`** 3D surface cloud.
 
 ## Quickstart
 
 ```bash
-# Create Python 3.12 environment with uv
-uv venv --python 3.12
-uv pip install -e ".[mediapipe,onnx-gpu,spinepose,web,dev]"
+# Setup Python 3.12 environment with uv
+uv venv --python 3.12 .venv
+uv pip install -e ".[mediapipe,onnx-gpu,spinepose,nlf,web,dev]"
 
-# List available plugins
-uv run pp list-plugins
+# Launch the live interactive 3D workbench (open http://127.0.0.1:8765)
+.venv/bin/pp run --config configs/live_nlf.yaml --rotate 90
+# or NLF + SpinePose super-fusion:
+.venv/bin/pp run --config configs/live_fusion_nlf.yaml --rotate 90
+# or replay a recorded clip directly:
+.venv/bin/pp run --video recordings/rec_20261224_003839.mp4 --estimator nlf
 
-# Probe connected webcams
-uv run pp probe-camera
-
-# Run live interactive 3D + AR overlay in your browser (http://localhost:8765)
-uv run pp run --config configs/live_mediapipe.yaml
-uv run pp run --config configs/live_spinepose.yaml
-uv run pp run --config configs/live_rtmw3d.yaml
-uv run pp run --config configs/live_fusion.yaml
-
-# Record a repeatable test clip (e.g., sitting or standing 360° turn)
-uv run pp record --seconds 8 --out recordings/test_turn.mp4
-
-# Benchmark multiple estimators head-to-head on the exact same video clip
-uv run pp benchmark recordings/test_turn.mp4 --estimators mediapipe,spinepose,rtmw3d,fusion
+# Run full quantitative head-to-head benchmark across all 7 estimators
+.venv/bin/python experiments/run_full_benchmark.py
 ```

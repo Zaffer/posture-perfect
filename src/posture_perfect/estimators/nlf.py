@@ -377,6 +377,12 @@ class NLFSmplEstimator(PoseEstimator):
         # Subsampled 3D skin surface cloud (~689 points) for translucent 3D body visualization
         body_surface = v3_smpl[:: self.surface_stride].copy()
 
+        # Pass clinical surface landmarks (ASIS/PSIS, sternum, clavicle, backneck, upperback) from SMPL mesh
+        markers_3d = {
+            k: v3_smpl[_SMPL_SURFACE_LANDMARKS[k]].copy()
+            for k in ("clavicle", "sternum", "backneck", "upperback", "lasis", "rasis", "lpsis", "rpsis")
+        }
+
         return RawEstimate(
             estimator_name="nlf_smpl",
             detected=True,
@@ -385,6 +391,7 @@ class NLFSmplEstimator(PoseEstimator):
             confidences=confs,
             spine_3d=spine_3d,
             spine_2d=spine_2d,
+            anatomical_markers_3d=markers_3d,
             body_surface_3d=body_surface,
             is_camera_space=True,
             inference_ms=dt_ms,
