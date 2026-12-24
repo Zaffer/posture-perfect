@@ -50,7 +50,11 @@ export class ClinicalThreeViewer {
     this.camera = new THREE.PerspectiveCamera(44, w / h, 0.05, 30);
     this.camera.position.set(1.35, 0.12, 1.55);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+      preserveDrawingBuffer: true,
+    });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     container.appendChild(this.renderer.domElement);
@@ -92,6 +96,34 @@ export class ClinicalThreeViewer {
     else if (preset === "top") this.camera.position.set(0, 2.35, 0.01);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
+  }
+
+  get domElement(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
+  private addBoldArrow(origin: THREE.Vector3, dir: THREE.Vector3, length: number, hex: number): void {
+    const unitDir = dir.clone().normalize();
+    const headLen = Math.min(0.068, length * 0.42);
+    const shaftLen = Math.max(length - headLen, 0.04);
+    const mat = new THREE.MeshStandardMaterial({
+      color: hex,
+      emissive: hex,
+      emissiveIntensity: 0.38,
+      roughness: 0.25,
+    });
+
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), unitDir);
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, shaftLen, 10), mat);
+    shaft.position.copy(origin).addScaledVector(unitDir, shaftLen * 0.5);
+    shaft.quaternion.copy(quat);
+    this.skelGroup.add(shaft);
+
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.028, headLen, 14), mat);
+    cone.position.copy(origin).addScaledVector(unitDir, shaftLen + headLen * 0.5);
+    cone.quaternion.copy(quat);
+    this.skelGroup.add(cone);
   }
 
   private addBone(a: THREE.Vector3, b: THREE.Vector3, rad: number, hex: number): void {
@@ -198,18 +230,28 @@ export class ClinicalThreeViewer {
     }
     this.addTube(chord, 0.004, 0xf8fafc, 0.72);
 
-    // 2. Phase II Target Ghost + Corrective Arrows
+    // 2. Phase II Target Ghost + High-Visibility Multi-Region 3D Corrective Arrows
     if (opts.showGhost) {
-      this.addTube(ghostPts, 0.011, 0x10b981, 0.42);
+      this.addTube(ghostPts, 0.012, 0x10b981, 0.46);
       for (const idx of [3, 12, 18, 24]) {
         const liveP = toThree(skel.vertebrae[idx].pos, root);
         const tgtP = ghostPts[idx];
         const delta = new THREE.Vector3().subVectors(tgtP, liveP);
         const dist = delta.length();
-        if (dist > 0.025) {
-          this.skelGroup.add(
-            new THREE.ArrowHelper(delta.normalize(), liveP, dist, 0xf97316, Math.min(dist * 0.35, 0.045), 0.024)
-          );
+        if (dist > 0.022) {
+          const visLen = Math.min(Math.max(dist * 2.1, 0.16), 0.34);
+          const hex = dist > 0.065 ? 0xfb7185 : 0xf97316;
+          this.addBoldArrow(liveP, delta, visLen, hex);
+        }
+      }
+      // Shoulder obliquity corrective arrow in 3D
+      const lSh = skel.joints3d.left_shoulder;
+      const rSh = skel.joints3d.right_shoulder;
+      if (lSh && rSh) {
+        const dy = lSh[1] - rSh[1];
+        if (Math.abs(dy) > 0.024) {
+          const highP = toThree(dy < 0 ? lSh : rSh, root);
+          this.addBoldArrow(highP, new THREE.Vector3(0, -1, 0), Math.min(Math.max(Math.abs(dy) * 2.4, 0.15), 0.28), 0xf97316);
         }
       }
     }

@@ -23,8 +23,10 @@ import {
   type PostureMetrics,
   type PostureSkeleton3D,
 } from "./engine/types";
-import { exportClinicalSnapshotPNG, renderAROverlay } from "./render/arCanvas";
+import { buildClinicalSnapshotCanvas, renderAROverlay } from "./render/arCanvas";
 import { ClinicalThreeViewer } from "./render/threeViewer";
+import { ClinicalCapturesStudio } from "./ui/capturesPanel";
+import { DiagnosisExplorerModal, type DiagnosisKey } from "./ui/diagnosisModal";
 
 type SourceMode = "idle" | "camera" | "video" | "demo";
 type ViewMode = "ar" | "3d" | "split";
@@ -40,8 +42,8 @@ const videoEl = document.getElementById("video") as HTMLVideoElement;
 const arCanvas = document.getElementById("ar-canvas") as HTMLCanvasElement;
 const arCtx = arCanvas.getContext("2d")!;
 const stageEl = document.getElementById("stage") as HTMLElement;
-const clinicalDockEl = document.getElementById("clinical-dock") as HTMLElement;
 const threeContainer = document.getElementById("three-container") as HTMLElement;
+const shutterFlash = document.getElementById("shutter-flash") as HTMLElement;
 
 const startOverlay = document.getElementById("start-overlay") as HTMLElement;
 const loadingOverlay = document.getElementById("loading-overlay") as HTMLElement;
@@ -53,7 +55,14 @@ const framingGuide = document.getElementById("framing-guide") as HTMLElement;
 const framingText = document.getElementById("framing-text") as HTMLElement;
 const btnAnalyzeNow = document.getElementById("btn-analyze-now") as HTMLButtonElement;
 
-// Offscreen canvases: prepCanvas holds the current 60 FPS video frame; inferCanvas snapshots it for async GPU inference
+const recLivePill = document.getElementById("rec-live-pill") as HTMLElement;
+const recLiveTime = document.getElementById("rec-live-time") as HTMLElement;
+const btnRecord = document.getElementById("btn-record") as HTMLButtonElement;
+const btnRecordLabel = document.getElementById("btn-record-label") as HTMLElement;
+const btnMaxRecord = document.getElementById("btn-max-record") as HTMLButtonElement;
+const capBadge = document.getElementById("cap-badge") as HTMLElement;
+
+// Offscreen canvases: prepCanvas holds current 60 FPS video frame; inferCanvas snapshots it for async WebGPU inference
 const prepCanvas = document.createElement("canvas");
 const prepCtx = prepCanvas.getContext("2d", { willReadFrequently: false })!;
 const inferCanvas = document.createElement("canvas");
@@ -63,6 +72,26 @@ const orchestrator = new ClinicalPoseOrchestrator();
 const poseFilter = new OneEuroPoseFilter();
 const solver = new SpineSplineSolver(175);
 const threeViewer = new ClinicalThreeViewer(threeContainer);
+const diagnosisModal = new DiagnosisExplorerModal();
+
+function formatTimer(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+const capturesStudio = new ClinicalCapturesStudio({
+  onCountChange: (count) => {
+    capBadge.textContent = String(count);
+  },
+  onRecStateChange: (recording, elapsedSec) => {
+    recLivePill.classList.toggle("hidden", !recording);
+    recLiveTime.textContent = formatTimer(elapsedSec);
+    btnRecord.classList.toggle("recording", recording);
+    btnMaxRecord.classList.toggle("recording", recording);
+    btnRecordLabel.textContent = recording ? `Stop ${formatTimer(elapsedSec)}` : "Record";
+  },
+});
 
 let hwCaps: HardwareCapabilities | null = null;
 let sourceMode: SourceMode = "idle";
@@ -71,6 +100,7 @@ let facingMode: "user" | "environment" = "user";
 let rotateDeg = 0;
 let mirrorVideo = true;
 let portraitFill = true;
+let autoDownloadCaptures = false;
 let activeEngine: ClinicalEngineId = "nlf";
 let targetHz = 0; // 0 = Max Speed, >0 = throttled Hz, -1 = Manual Capture
 let ortBackendPref: OrtBackendPref = "auto";
@@ -119,7 +149,6 @@ async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<vo
   let nlfAvail = sizes.nlf !== null;
   let spAvail = sizes.spinepose !== null;
 
-  // Probe configured base URL (e.g. ./models/) via lightweight HEAD if not yet in OPFS
   const baseUrl = getModelBaseUrl();
   if (!nlfAvail) {
     try {
@@ -147,28 +176,20 @@ async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<vo
     startStatusEl.textContent =
       "SOTA Clinical ONNX ready: NLF-L (117 markers) + DFKI SpinePose-L (9 vertebrae).";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) {
-      setEngineSelectValue("fusion_nlf");
-    }
+    if (autoSelectOnFirstLoad) setEngineSelectValue("fusion_nlf");
   } else if (nlfAvail) {
     startStatusEl.textContent = "SOTA Clinical ONNX ready: NLF-L (117 optical-mocap markers).";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) {
-      setEngineSelectValue("nlf");
-    }
+    if (autoSelectOnFirstLoad) setEngineSelectValue("nlf");
   } else if (spAvail) {
     startStatusEl.textContent = "DFKI SpinePose-L ONNX ready (37 SpineTrack + 9 vertebrae).";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) {
-      setEngineSelectValue("spinepose");
-    }
+    if (autoSelectOnFirstLoad) setEngineSelectValue("spinepose");
   } else {
     startStatusEl.textContent =
       "ONNX packs not yet cached on this host. Import .onnx files once in Settings (⚙) or run locally, or use MediaPipe fallback.";
     startStatusEl.classList.add("warn");
-    if (autoSelectOnFirstLoad) {
-      setEngineSelectValue("mediapipe_heavy");
-    }
+    if (autoSelectOnFirstLoad) setEngineSelectValue("mediapipe_heavy");
   }
 }
 
@@ -191,7 +212,14 @@ function setLoading(show: boolean, msg = "Loading model...", pct?: number): void
   }
 }
 
+function getActiveCaptureCanvas(): HTMLCanvasElement {
+  return viewMode === "3d" ? threeViewer.domElement : arCanvas;
+}
+
 function stopCurrentSource(): void {
+  if (capturesStudio.isRecording) {
+    capturesStudio.toggleRecording(getActiveCaptureCanvas(), lastMetrics, autoDownloadCaptures);
+  }
   inferenceEpoch++;
   inferenceBusy = false;
   lastSkeleton = null;
@@ -264,7 +292,6 @@ async function startCamera(): Promise<void> {
   setCadenceHz(Number.isFinite(selectedCadence) ? selectedCadence : 0);
 
   try {
-    // Request native sensor resolution (1280x720) so mobile OS auto-rotates to 720x1280 in portrait
     const constraints: MediaStreamConstraints = {
       audio: false,
       video: {
@@ -347,6 +374,27 @@ function setViewMode(mode: ViewMode): void {
   requestAnimationFrame(() => threeViewer.resize());
 }
 
+function triggerShutterFlash(): void {
+  shutterFlash.classList.add("flash");
+  requestAnimationFrame(() => {
+    setTimeout(() => shutterFlash.classList.remove("flash"), 50);
+  });
+}
+
+function capturePhoto(): void {
+  const src = getActiveCaptureCanvas();
+  if (!src.width || !src.height) return;
+  triggerShutterFlash();
+  const reportCanvas = buildClinicalSnapshotCanvas(src, lastMetrics);
+  capturesStudio.addPhotoFromCanvas(reportCanvas, lastMetrics, autoDownloadCaptures);
+}
+
+function toggleVideoRecord(): void {
+  const src = getActiveCaptureCanvas();
+  if (!src.width || !src.height) return;
+  capturesStudio.toggleRecording(src, lastMetrics, autoDownloadCaptures);
+}
+
 function drawPreparedVideoFrame(): { w: number; h: number; sensorLongSide: number } | null {
   const vw = videoEl.videoWidth;
   const vh = videoEl.videoHeight;
@@ -394,6 +442,8 @@ function drawPreparedVideoFrame(): { w: number; h: number; sensorLongSide: numbe
 
 function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   lastMetrics = m;
+  diagnosisModal.updateLiveMetrics(m);
+
   const scoreDot = document.getElementById("score-dot")!;
   const scoreVal = document.getElementById("score-val")!;
   const facingPill = document.getElementById("facing-pill")!;
@@ -401,7 +451,6 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   const cueText = document.getElementById("cue-text")!;
   const maxDot = document.getElementById("max-cue-dot")!;
   const maxCueText = document.getElementById("max-cue-text")!;
-  const maxStat = document.getElementById("max-stat")!;
 
   if (!m.valid) {
     scoreDot.className = "score-dot";
@@ -411,7 +460,6 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
     maxDot.className = "cue-indicator warn";
     cueText.textContent = m.primaryCue;
     maxCueText.textContent = m.primaryCue;
-    maxStat.textContent = "CVA -- · SVA --";
     framingGuide.classList.remove("hidden");
     framingText.textContent = "Stand 1.8–2.5 m back so head & hips are in view";
     return;
@@ -424,7 +472,6 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   maxDot.className = `cue-indicator ${m.severity}`;
   cueText.textContent = m.primaryCue;
   maxCueText.textContent = m.primaryCue;
-  maxStat.textContent = `CVA ${m.cvaDeg.toFixed(0)}° · SVA ${m.svaCm >= 0 ? "+" : ""}${m.svaCm.toFixed(1)}cm`;
 
   if (!hipsVisible && sourceMode !== "demo") {
     framingGuide.classList.remove("hidden");
@@ -462,6 +509,15 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
       "warn",
       m.shoulderObliquityDeg !== null && Math.abs(m.shoulderObliquityDeg) > 4
     );
+  document
+    .getElementById("cell-lord")!
+    .classList.toggle("warn", m.lumbarLordosisDeg < 30 || m.lumbarLordosisDeg > 64);
+  document
+    .getElementById("cell-pelv")!
+    .classList.toggle("warn", m.pelvicTiltDeg < 2 || m.pelvicTiltDeg > 16);
+  document
+    .getElementById("cell-head")!
+    .classList.toggle("warn", m.headTiltDeg !== null && Math.abs(m.headTiltDeg) > 4.5);
 }
 
 /** Non-blocking async clinical inference step decoupled from the 60 FPS video/AR display loop. */
@@ -470,7 +526,6 @@ async function runAsyncInference(intr: CameraIntrinsics, nowMs: number): Promise
   inferenceBusy = true;
   lastInferenceStartMs = nowMs;
 
-  // Freeze a clean frame copy for the async ONNX/WebGPU pass
   if (inferCanvas.width !== prepCanvas.width || inferCanvas.height !== prepCanvas.height) {
     inferCanvas.width = prepCanvas.width;
     inferCanvas.height = prepCanvas.height;
@@ -479,7 +534,7 @@ async function runAsyncInference(intr: CameraIntrinsics, nowMs: number): Promise
 
   try {
     const raw = await orchestrator.estimate(inferCanvas, nowMs, intr);
-    if (epoch !== inferenceEpoch) return; // Source or engine changed mid-flight
+    if (epoch !== inferenceEpoch) return;
 
     const doneMs = performance.now();
     if (raw.inferenceMs > 0) {
@@ -557,12 +612,10 @@ function tick(nowMs: number): void {
       }
       const intr = makePortraitAwareIntrinsics(w, h, 74, sensorLongSide);
 
-      // Fire non-blocking clinical inference at the selected cadence
       if (shouldTriggerInference(nowMs)) {
         void runAsyncInference(intr, nowMs);
       }
 
-      // Always render live video + latest solved 3D skeleton at full display refresh rate
       if (viewMode !== "3d") {
         const skelToDraw: PostureSkeleton3D =
           lastSkeleton ?? {
@@ -585,11 +638,43 @@ function tick(nowMs: number): void {
 }
 
 // ============================================================================
-// Maximize View (Translucent Overlay Only) & Native Fullscreen
+// Interactive Diagnosis Cards & Portrait Pager
+// ============================================================================
+document.querySelectorAll<HTMLButtonElement>(".m-diag").forEach((card) => {
+  card.addEventListener("click", () => {
+    const key = card.dataset.diag as DiagnosisKey;
+    if (key) diagnosisModal.open(key, lastMetrics);
+  });
+});
+
+const metricsPager = document.getElementById("metrics-pager") as HTMLElement;
+const pagerDots = document.querySelectorAll<HTMLButtonElement>(".pager-dot");
+
+pagerDots.forEach((dot) => {
+  dot.addEventListener("click", () => {
+    const idx = Number(dot.dataset.page) || 0;
+    metricsPager.scrollTo({ left: idx * metricsPager.clientWidth, behavior: "smooth" });
+  });
+});
+
+metricsPager.addEventListener("scroll", () => {
+  const pageIdx = Math.round(metricsPager.scrollLeft / Math.max(metricsPager.clientWidth, 1));
+  pagerDots.forEach((d, i) => d.classList.toggle("active", i === pageIdx));
+});
+
+// ============================================================================
+// Captures, Recording & Photo Actions
+// ============================================================================
+document.getElementById("btn-snapshot")!.addEventListener("click", capturePhoto);
+document.getElementById("btn-max-photo")!.addEventListener("click", capturePhoto);
+btnRecord.addEventListener("click", toggleVideoRecord);
+btnMaxRecord.addEventListener("click", toggleVideoRecord);
+document.getElementById("btn-captures")!.addEventListener("click", () => capturesStudio.open());
+
+// ============================================================================
+// Maximize Panel Toggle (Orientation-Aware) & Native Fullscreen
 // ============================================================================
 const btnMaximize = document.getElementById("btn-maximize") as HTMLButtonElement;
-const iconMaxEnter = document.getElementById("icon-max-enter")!;
-const iconMaxExit = document.getElementById("icon-max-exit")!;
 const btnFullscreen = document.getElementById("btn-fullscreen") as HTMLButtonElement;
 const iconFsEnter = document.getElementById("icon-fs-enter")!;
 const iconFsExit = document.getElementById("icon-fs-exit")!;
@@ -597,8 +682,6 @@ const iconFsExit = document.getElementById("icon-fs-exit")!;
 function setMaximized(on: boolean): void {
   appEl.classList.toggle("maximized", on);
   btnMaximize.classList.toggle("active", on);
-  iconMaxEnter.classList.toggle("hidden", on);
-  iconMaxExit.classList.toggle("hidden", !on);
   requestAnimationFrame(() => threeViewer.resize());
 }
 
@@ -670,13 +753,15 @@ window.addEventListener("keydown", (ev) => {
   } else if (ev.key === " " && targetHz === -1 && sourceMode !== "idle") {
     ev.preventDefault();
     manualCapturePending = true;
-  } else if (ev.key === "Escape" && appEl.classList.contains("maximized")) {
-    setMaximized(false);
+  } else if (ev.key === "Escape") {
+    diagnosisModal.close();
+    capturesStudio.close();
+    settingsSheet.classList.add("hidden");
   }
 });
 
 // ============================================================================
-// Standard Event Bindings & Layer Sync (Settings <-> Desktop Side Rail)
+// Standard Controls, Clinical Model Pack & Layer Sync
 // ============================================================================
 document.getElementById("btn-start-camera")!.addEventListener("click", () => void startCamera());
 document.getElementById("btn-demo-mode")!.addEventListener("click", () => startDemoMode());
@@ -720,21 +805,6 @@ btnHeat.addEventListener("click", () => {
   btnHeat.classList.toggle("active-heat", renderOpts.heatmap);
 });
 
-document.getElementById("btn-snapshot")!.addEventListener("click", () => {
-  if (lastMetrics && arCanvas.width > 0) {
-    exportClinicalSnapshotPNG(arCanvas, lastMetrics);
-  }
-});
-
-const btnExpand = document.getElementById("btn-expand-metrics")!;
-btnExpand.addEventListener("click", () => {
-  const expanded = clinicalDockEl.classList.toggle("expanded");
-  btnExpand.textContent = expanded ? "Less ▾" : "Details ▴";
-  document.documentElement.style.setProperty("--dock-clearance", expanded ? "230px" : "162px");
-  requestAnimationFrame(() => threeViewer.resize());
-});
-
-// Sync anatomical layer toggles across Settings checkboxes and Desktop Rail chips
 type LayerKey = "ribs" | "scap" | "plumb" | "labels";
 const layerCheckboxIds: Record<LayerKey, string> = {
   ribs: "chk-ribs",
@@ -847,6 +917,9 @@ document.getElementById("btn-clear-models")!.addEventListener("click", async () 
   mirrorVideo = (ev.target as HTMLInputElement).checked;
   poseFilter.reset();
   orchestrator.resetTracking();
+});
+(document.getElementById("chk-auto-dl") as HTMLInputElement).addEventListener("change", (ev) => {
+  autoDownloadCaptures = (ev.target as HTMLInputElement).checked;
 });
 
 document.getElementById("btn-switch-source")!.addEventListener("click", () => {

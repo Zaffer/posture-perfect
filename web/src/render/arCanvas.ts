@@ -38,6 +38,103 @@ function drawPolyline(ctx: CanvasRenderingContext2D, pts: Vec2[], closed = false
   ctx.stroke();
 }
 
+function drawCorrectionArrow(
+  ctx: CanvasRenderingContext2D,
+  from: Vec2,
+  to: Vec2,
+  label: string,
+  errM: number,
+  w: number,
+  h: number
+): void {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const rawLen = Math.hypot(dx, dy);
+  if (rawLen < 2) return;
+
+  const scale = Math.max(Math.min(w, h) / 640, 0.72);
+  const ux = dx / rawLen;
+  const uy = dy / rawLen;
+
+  // Extend the arrow outward so the correction direction is unmistakably visible from 2m away
+  const minLen = 58 * scale;
+  const maxLen = 132 * scale;
+  const visLen = Math.min(Math.max(rawLen * 2.15, minLen), maxLen);
+
+  const tipX = from[0] + ux * visLen;
+  const tipY = from[1] + uy * visLen;
+  const ang = Math.atan2(uy, ux);
+  const headLen = 20 * scale;
+  const shaftEndX = tipX - ux * (headLen * 0.68);
+  const shaftEndY = tipY - uy * (headLen * 0.68);
+  const color = errM > 0.065 ? "#fb7185" : "#f97316";
+
+  ctx.save();
+  // Pulsing/glowing origin ring
+  ctx.fillStyle = "rgba(7, 13, 25, 0.85)";
+  ctx.beginPath();
+  ctx.arc(from[0], from[1], 7.5 * scale, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(from[0], from[1], 4.5 * scale, 0, Math.PI * 2);
+  ctx.fill();
+
+  // High-contrast outer dark halo
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(5, 10, 20, 0.88)";
+  ctx.lineWidth = 10.5 * scale;
+  ctx.beginPath();
+  ctx.moveTo(from[0], from[1]);
+  ctx.lineTo(shaftEndX, shaftEndY);
+  ctx.stroke();
+
+  // Bright correction shaft
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 5.5 * scale;
+  ctx.beginPath();
+  ctx.moveTo(from[0], from[1]);
+  ctx.lineTo(shaftEndX, shaftEndY);
+  ctx.stroke();
+
+  // Bold triangular arrowhead
+  ctx.fillStyle = color;
+  ctx.strokeStyle = "rgba(5, 10, 20, 0.9)";
+  ctx.lineWidth = 2.2 * scale;
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.lineTo(tipX - Math.cos(ang - 0.46) * headLen, tipY - Math.sin(ang - 0.46) * headLen);
+  ctx.lineTo(tipX - Math.cos(ang + 0.46) * headLen, tipY - Math.sin(ang + 0.46) * headLen);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Compact readable badge near arrow tip
+  const fontSize = Math.round(12 * scale);
+  ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+  const padX = 7 * scale;
+  const tw = ctx.measureText(label).width;
+  const bh = fontSize + 8 * scale;
+  const bw = tw + padX * 2;
+  let bx = tipX + ux * (14 * scale) - bw * 0.5;
+  let by = tipY + uy * (14 * scale) - bh * 0.5;
+  bx = Math.min(Math.max(bx, 8), w - bw - 8);
+  by = Math.min(Math.max(by, 56), h - bh - 12);
+
+  ctx.fillStyle = "rgba(5, 10, 20, 0.82)";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 999);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#fff7ed";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, bx + padX, by + bh * 0.5 + 0.5);
+  ctx.restore();
+}
+
 export function renderAROverlay(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -130,37 +227,17 @@ export function renderAROverlay(
     ctx.restore();
   }
 
-  // 5. Phase II Target Ghost Neutral Spine
+  // 5. Phase II Target Ghost Neutral Spine (rendered below vertebrae; large correction arrows drawn on top in step 8)
   if (opts.showGhost) {
     const g2 = ghost3d.map(proj);
     ctx.save();
-    ctx.strokeStyle = "rgba(16, 185, 129, 0.55)";
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = "rgba(16, 185, 129, 0.48)";
+    ctx.lineWidth = 9;
     ctx.lineCap = "round";
     drawPolyline(ctx, g2);
-    ctx.strokeStyle = "rgba(167, 243, 208, 0.85)";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(167, 243, 208, 0.9)";
+    ctx.lineWidth = 2.4;
     drawPolyline(ctx, g2);
-    // Corrective arrows at C1, C7, T6
-    for (const idx of [12, 18, 24]) {
-      const live3 = skel.vertebrae[idx].pos;
-      const tgt3 = ghost3d[idx];
-      const distM = Math.hypot(tgt3[0] - live3[0], tgt3[1] - live3[1], tgt3[2] - live3[2]);
-      if (distM > 0.03) {
-        const a = proj(live3);
-        const b = proj(tgt3);
-        ctx.strokeStyle = "#f97316";
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(a[0], a[1]);
-        ctx.lineTo(b[0], b[1]);
-        ctx.stroke();
-        ctx.fillStyle = "#f97316";
-        ctx.beginPath();
-        ctx.arc(b[0], b[1], 4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
     ctx.restore();
   }
 
@@ -242,53 +319,88 @@ export function renderAROverlay(
     }
   }
 
+  // 8. Multi-Region High-Visibility Correction Arrows (drawn on top of skeleton for instant clarity)
+  if (opts.showGhost) {
+    const spineTargets: Array<{ idx: number; name: string; minM: number }> = [
+      { idx: 24, name: "Head", minM: 0.022 },
+      { idx: 18, name: "Neck C7", minM: 0.026 },
+      { idx: 12, name: "Chest T6", minM: 0.026 },
+      { idx: 3, name: "Lumbar L3", minM: 0.026 },
+    ];
+    for (const item of spineTargets) {
+      const live3 = skel.vertebrae[item.idx].pos;
+      const tgt3 = ghost3d[item.idx];
+      const distM = Math.hypot(tgt3[0] - live3[0], tgt3[1] - live3[1], tgt3[2] - live3[2]);
+      if (distM > item.minM) {
+        const a = proj(live3);
+        const b = proj(tgt3);
+        drawCorrectionArrow(ctx, a, b, `${item.name} ${Math.round(distM * 100)}cm`, distM, w, h);
+      }
+    }
+
+    // Shoulder levelness correction arrow when one shoulder is notably elevated (> 2.4 cm)
+    const lSh = skel.joints3d.left_shoulder;
+    const rSh = skel.joints3d.right_shoulder;
+    if (lSh && rSh) {
+      const dy = lSh[1] - rSh[1]; // +y is down in camera space
+      if (Math.abs(dy) > 0.024) {
+        const midY = (lSh[1] + rSh[1]) * 0.5;
+        // Elevated shoulder has smaller y; arrow points down toward midY
+        const highSh = dy < 0 ? lSh : rSh;
+        const targetSh: Vec3 = [highSh[0], midY, highSh[2]];
+        const label = dy < 0 ? "Drop L Sh" : "Drop R Sh";
+        drawCorrectionArrow(ctx, proj(highSh), proj(targetSh), label, Math.abs(dy), w, h);
+      }
+    }
+  }
+
   ctx.restore();
 }
 
-export function exportClinicalSnapshotPNG(
-  arCanvas: HTMLCanvasElement,
-  metrics: PostureMetrics
-): void {
+export function buildClinicalSnapshotCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  metrics: PostureMetrics | null
+): HTMLCanvasElement {
   const out = document.createElement("canvas");
-  out.width = arCanvas.width;
-  out.height = arCanvas.height + 110;
-  const ctx = out.getContext("2d");
-  if (!ctx) return;
+  out.width = sourceCanvas.width;
+  out.height = sourceCanvas.height + 114;
+  const ctx = out.getContext("2d")!;
 
   ctx.fillStyle = "#070d19";
   ctx.fillRect(0, 0, out.width, out.height);
-  ctx.drawImage(arCanvas, 0, 0);
+  ctx.drawImage(sourceCanvas, 0, 0);
 
   // Clean clinical report footer strip
-  const y0 = arCanvas.height;
+  const y0 = sourceCanvas.height;
   ctx.fillStyle = "#0f172a";
-  ctx.fillRect(0, y0, out.width, 110);
+  ctx.fillRect(0, y0, out.width, 114);
   ctx.strokeStyle = "#1e293b";
   ctx.beginPath();
   ctx.moveTo(0, y0);
   ctx.lineTo(out.width, y0);
   ctx.stroke();
 
+  const scale = Math.max(Math.min(out.width / 640, 1.15), 0.78);
   ctx.fillStyle = "#f8fafc";
-  ctx.font = "700 18px Inter, system-ui, sans-serif";
+  ctx.font = `700 ${Math.round(17 * scale)}px Inter, system-ui, sans-serif`;
   ctx.fillText(
-    `POSTURE PERFECT  ·  Score ${metrics.valid ? metrics.postureScore : "--"}/100  (${metrics.facingLabel})`,
-    18,
+    metrics && metrics.valid
+      ? `POSTURE PERFECT · Score ${metrics.postureScore}/100 (${metrics.facingLabel})`
+      : "POSTURE PERFECT · Clinical Snapshot",
+    16,
     y0 + 30
   );
-  ctx.fillStyle = "#94a3b8";
-  ctx.font = "500 14px Inter, system-ui, sans-serif";
-  ctx.fillText(
-    `CVA: ${metrics.cvaDeg.toFixed(1)}°   SVA: ${metrics.svaCm >= 0 ? "+" : ""}${metrics.svaCm.toFixed(1)} cm   Kyphosis: ${metrics.thoracicKyphosisDeg.toFixed(1)}°   Lordosis: ${metrics.lumbarLordosisDeg.toFixed(1)}°`,
-    18,
-    y0 + 58
-  );
-  ctx.fillStyle = "#38bdf8";
-  ctx.font = "500 14px Inter, system-ui, sans-serif";
-  ctx.fillText(`Guidance: ${metrics.primaryCue}`, 18, y0 + 86);
-
-  const link = document.createElement("a");
-  link.download = `posture-report-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
-  link.href = out.toDataURL("image/png");
-  link.click();
+  if (metrics && metrics.valid) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = `500 ${Math.round(13.5 * scale)}px Inter, system-ui, sans-serif`;
+    ctx.fillText(
+      `CVA ${metrics.cvaDeg.toFixed(1)}°  ·  SVA ${metrics.svaCm >= 0 ? "+" : ""}${metrics.svaCm.toFixed(1)}cm  ·  Kyph ${metrics.thoracicKyphosisDeg.toFixed(0)}°  ·  Lord ${metrics.lumbarLordosisDeg.toFixed(0)}°`,
+      16,
+      y0 + 58
+    );
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = `500 ${Math.round(13.5 * scale)}px Inter, system-ui, sans-serif`;
+    ctx.fillText(`Guidance: ${metrics.primaryCue}`, 16, y0 + 88);
+  }
+  return out;
 }

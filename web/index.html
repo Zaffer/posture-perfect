@@ -22,6 +22,9 @@
       <div class="workspace">
         <!-- Main Visual Stage: full-bleed on portrait, full-height left/center on landscape desktop -->
         <main class="stage mode-ar" id="stage">
+          <!-- Camera Shutter Flash Feedback -->
+          <div class="shutter-flash" id="shutter-flash"></div>
+
           <!-- Floating Translucent Top Bar -->
           <header class="top-bar">
             <div class="brand-cluster">
@@ -31,6 +34,10 @@
                 <span class="score-unit">SCORE</span>
               </div>
               <div class="view-pill" id="facing-pill">Ready</div>
+              <div class="rec-live-pill hidden" id="rec-live-pill">
+                <span class="rec-pulse"></span>
+                <span id="rec-live-time">00:00</span>
+              </div>
             </div>
             <div class="top-actions">
               <button class="icon-btn" id="btn-flip-cam" title="Switch Front / Rear Camera" aria-label="Switch Camera">
@@ -39,9 +46,16 @@
               <button class="icon-btn" id="btn-rotate" title="Rotate Camera 90°" aria-label="Rotate Camera">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
               </button>
-              <button class="icon-btn" id="btn-maximize" title="Maximize Camera View (M)" aria-label="Maximize Camera View">
-                <svg id="icon-max-enter" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/><path d="m10 9 3 3-3 3"/></svg>
-                <svg id="icon-max-exit" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/><path d="m12 9-3 3 3 3"/></svg>
+              <!-- Orientation-Aware Panel Toggle: shows Bottom Panel icon on Portrait, Side Panel icon on Wide Landscape -->
+              <button class="icon-btn" id="btn-maximize" title="Hide / Show Clinical Panel (M)" aria-label="Toggle Clinical Panel">
+                <!-- Portrait: Bottom panel open -> collapse down -->
+                <svg class="panel-icon portrait-only when-expanded" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 15h18"/><path d="m9 9 3 3 3-3"/></svg>
+                <!-- Portrait: Bottom panel hidden -> expand up -->
+                <svg class="panel-icon portrait-only when-minimized" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 16h18"/><path d="m9 11 3-3 3 3"/></svg>
+                <!-- Landscape: Side panel open -> collapse right -->
+                <svg class="panel-icon landscape-only when-expanded" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/><path d="m9 9 3 3-3 3"/></svg>
+                <!-- Landscape: Side panel hidden -> expand left -->
+                <svg class="panel-icon landscape-only when-minimized" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M16 3v18"/><path d="m11 9-3 3 3 3"/></svg>
               </button>
               <button class="icon-btn" id="btn-fullscreen" title="Toggle Browser Fullscreen (F)" aria-label="Toggle Browser Fullscreen">
                 <svg id="icon-fs-enter" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
@@ -56,7 +70,7 @@
           <!-- AR Video + 2D/3D Projected Anatomical Overlay -->
           <section class="pane pane-ar" id="pane-ar">
             <video id="video" playsinline muted autoplay></video>
-            <canvas id="ar-canvas" title="Double-tap to toggle Maximize View"></canvas>
+            <canvas id="ar-canvas" title="Double-tap to toggle Maximized Camera View"></canvas>
             <div class="framing-guide" id="framing-guide">
               <div class="framing-badge" id="framing-text">Stand 1.8–2.5 m back so head &amp; hips are visible</div>
             </div>
@@ -73,96 +87,153 @@
             </div>
           </section>
 
-          <!-- Whisper-Light Translucent Overlay shown when Maximized -->
+          <!-- Minimal View Overlay (shown when Maximized): Full helpful guidance text, ZERO telemetry clutter + quick capture & restore -->
           <div class="max-hud" id="max-hud">
-            <div class="max-hud-left">
+            <div class="max-hud-body">
               <span class="cue-indicator" id="max-cue-dot"></span>
-              <span class="max-cue-text" id="max-cue-text">Start camera or demo to analyze posture</span>
+              <span class="max-cue-text" id="max-cue-text">Start camera or 3D demo to analyze posture</span>
             </div>
-            <div class="max-hud-right">
-              <span class="max-stat" id="max-stat">CVA -- · SVA --</span>
-              <button class="max-exit-btn" id="btn-exit-maximize">HUD</button>
+            <div class="max-hud-actions">
+              <button class="mini-icon-btn" id="btn-max-photo" title="Take Snapshot" aria-label="Take Snapshot">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+              </button>
+              <button class="mini-icon-btn rec-btn" id="btn-max-record" title="Record Video" aria-label="Record Video">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="12" cy="12" r="6"/></svg>
+              </button>
+              <button class="max-exit-btn" id="btn-exit-maximize" title="Show Clinical Panel">
+                <svg class="portrait-only" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 16h18"/><path d="m9 11 3-3 3 3"/></svg>
+                <svg class="landscape-only" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M16 3v18"/><path d="m11 9-3 3 3 3"/></svg>
+                <span>Panel</span>
+              </button>
             </div>
           </div>
         </main>
 
-        <!-- Clinical Dock:
-             - Portrait phone / vertical monitor: floating translucent glass overlay at bottom of full-bleed stage
-             - Landscape desktop / tablet: dedicated full-height Clinical Side Rail beside the video -->
+        <!-- Clinical Panel:
+             - Portrait: floating translucent glass overlay at bottom of full-bleed stage (paged metrics, no hidden Details dropdown)
+             - Landscape: dedicated full-height Clinical Side Rail beside the video (all metrics visible at once) -->
         <aside class="clinical-dock" id="clinical-dock">
           <div class="dock-inner">
             <div class="rail-header">
               <div>
                 <div class="rail-title">Posture Perfect</div>
-                <div class="rail-sub">Clinical 3D Spine Telemetry</div>
+                <div class="rail-sub">Tap any metric for interactive guide</div>
               </div>
               <span class="badge-mono" id="rail-hw">--</span>
             </div>
 
+            <!-- Live Guidance Banner -->
             <div class="cue-banner" id="cue-banner">
               <span class="cue-indicator" id="cue-indicator"></span>
               <span class="cue-text" id="cue-text">Start camera or 3D demo to analyze posture</span>
-              <button class="expand-btn" id="btn-expand-metrics" aria-label="Expand full clinical metrics">Details ▴</button>
             </div>
 
-            <!-- Unified 8-cell clinical grid: 4 primary in portrait (expandable to 8), all 8 visible in landscape side rail -->
-            <div class="metrics-grid" id="metrics-grid">
-              <div class="m-cell" id="cell-cva">
-                <span class="m-lbl">CVA Neck</span>
-                <span class="m-val" id="val-cva">--</span>
-                <span class="m-ref">&gt;50°</span>
+            <!-- Metrics: Paged 2-slide horizontal swipe on Portrait | Full 2x4 Grid on Landscape Side Rail -->
+            <div class="metrics-section">
+              <div class="metrics-pager" id="metrics-pager">
+                <div class="metrics-page">
+                  <button class="m-cell m-diag" id="cell-cva" data-diag="cva" title="Tap to explore CVA severity">
+                    <span class="m-head"><span class="m-lbl">CVA Neck</span><span class="m-info">ⓘ</span></span>
+                    <span class="m-val" id="val-cva">--</span>
+                    <span class="m-ref">&gt;50°</span>
+                  </button>
+                  <button class="m-cell m-diag" id="cell-sva" data-diag="sva" title="Tap to explore SVA severity">
+                    <span class="m-head"><span class="m-lbl">SVA Plumb</span><span class="m-info">ⓘ</span></span>
+                    <span class="m-val" id="val-sva">--</span>
+                    <span class="m-ref">&lt;4 cm</span>
+                  </button>
+                  <button class="m-cell m-diag" id="cell-kyph" data-diag="kyphosis" title="Tap to explore Kyphosis severity">
+                    <span class="m-head"><span class="m-lbl">Kyphosis</span><span class="m-info">ⓘ</span></span>
+                    <span class="m-val" id="val-kyph">--</span>
+                    <span class="m-ref">20–40°</span>
+                  </button>
+                  <button class="m-cell m-diag" id="cell-sh" data-diag="shoulders" title="Tap to explore Shoulder Tilt">
+                    <span class="m-head"><span class="m-lbl">Shoulders</span><span class="m-info">ⓘ</span></span>
+                    <span class="m-val" id="val-sh">--</span>
+                    <span class="m-ref">±2°</span>
+                  </button>
+                </div>
+                <div class="metrics-page">
+                  <button class="m-cell m-diag" id="cell-lord" data-diag="lordosis" title="Tap to explore Lumbar Lordosis">
+                    <span class="m-head"><span class="m-lbl">Lordosis</span><span class="m-info">ⓘ</span></span>
+                    <span class="m-val" id="val-lord">--</span>
+                    <span class="m-ref">40–60°</span>
+                  </button>
+                  <button class="m-cell m-diag" id="cell-pelv" data-diag="pelvic" title="Tap to explore Pelvic Tilt">
+                    <span class="m-head"><span class="m-lbl">Pelvic Tilt</span><span class="m-info">ⓘ</span></span>
+                    <span class="m-val" id="val-pelv">--</span>
+                    <span class="m-ref">5–12°</span>
+                  </button>
+                  <button class="m-cell m-diag" id="cell-head" data-diag="head" title="Tap to explore Lateral Head Tilt">
+                    <span class="m-head"><span class="m-lbl">Head Tilt</span><span class="m-info">ⓘ</span></span>
+                    <span class="m-val" id="val-head">--</span>
+                    <span class="m-ref">±3°</span>
+                  </button>
+                  <div class="m-cell m-runtime">
+                    <span class="m-head"><span class="m-lbl">Runtime</span></span>
+                    <span class="m-val" id="val-fps">--</span>
+                    <span class="m-ref" id="val-backend">GPU</span>
+                  </div>
+                </div>
               </div>
-              <div class="m-cell" id="cell-sva">
-                <span class="m-lbl">SVA Plumb</span>
-                <span class="m-val" id="val-sva">--</span>
-                <span class="m-ref">&lt;4 cm</span>
-              </div>
-              <div class="m-cell" id="cell-kyph">
-                <span class="m-lbl">Kyphosis</span>
-                <span class="m-val" id="val-kyph">--</span>
-                <span class="m-ref">20–40°</span>
-              </div>
-              <div class="m-cell" id="cell-sh">
-                <span class="m-lbl">Shoulders</span>
-                <span class="m-val" id="val-sh">--</span>
-                <span class="m-ref">±2°</span>
-              </div>
-              <div class="m-cell m-secondary">
-                <span class="m-lbl">Lordosis</span>
-                <span class="m-val" id="val-lord">--</span>
-                <span class="m-ref">40–60°</span>
-              </div>
-              <div class="m-cell m-secondary">
-                <span class="m-lbl">Pelvic Tilt</span>
-                <span class="m-val" id="val-pelv">--</span>
-                <span class="m-ref">5–12°</span>
-              </div>
-              <div class="m-cell m-secondary">
-                <span class="m-lbl">Head Tilt</span>
-                <span class="m-val" id="val-head">--</span>
-                <span class="m-ref">±3°</span>
-              </div>
-              <div class="m-cell m-secondary">
-                <span class="m-lbl">Runtime</span>
-                <span class="m-val" id="val-fps">--</span>
-                <span class="m-ref" id="val-backend">GPU</span>
+              <!-- Portrait Page Indicator (hidden on wide desktop where all 8 are visible) -->
+              <div class="pager-controls" id="pager-controls">
+                <span class="pager-hint">Tap metric for guide · Swipe for more</span>
+                <div class="pager-dots">
+                  <button class="pager-dot active" data-page="0" aria-label="Metrics page 1"></button>
+                  <button class="pager-dot" data-page="1" aria-label="Metrics page 2"></button>
+                </div>
               </div>
             </div>
 
-            <!-- View Mode & Action Controls -->
-            <nav class="thumb-bar">
+            <!-- View Mode & Visual Analysis Bar (all with icons) -->
+            <nav class="control-row">
               <div class="seg-control" role="tablist">
-                <button class="seg-btn active" data-mode="ar" role="tab">AR</button>
-                <button class="seg-btn" data-mode="3d" role="tab">3D</button>
-                <button class="seg-btn" data-mode="split" role="tab">Split</button>
+                <button class="seg-btn active" data-mode="ar" role="tab">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                  <span>AR</span>
+                </button>
+                <button class="seg-btn" data-mode="3d" role="tab">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-8 4.5v9L12 21l8-4.5v-9L12 3z"/><path d="M12 12 4 7.5"/><path d="M12 12v9"/><path d="m12 12 8-4.5"/></svg>
+                  <span>3D</span>
+                </button>
+                <button class="seg-btn" data-mode="split" role="tab">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
+                  <span>Split</span>
+                </button>
               </div>
-              <div class="action-pills">
-                <button class="pill-action hidden" id="btn-analyze-now" title="Run clinical inference on current frame (Space)">Analyze</button>
-                <button class="pill-toggle" id="btn-ghost" title="Show ideal neutral spine target">Target</button>
-                <button class="pill-toggle" id="btn-heat" title="Color vertebrae by posture deviation">Heat</button>
-                <button class="pill-action" id="btn-snapshot" title="Save annotated posture report snapshot">Snapshot</button>
+              <div class="analysis-pills">
+                <button class="pill-action hidden" id="btn-analyze-now" title="Run clinical inference on current frame (Space)">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  <span>Analyze</span>
+                </button>
+                <button class="pill-toggle" id="btn-ghost" title="Ideal Neutral Target & Multi-Region Correction Arrows">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
+                  <span>Target</span>
+                </button>
+                <button class="pill-toggle" id="btn-heat" title="Color vertebrae by posture deviation">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+                  <span>Heat</span>
+                </button>
               </div>
             </nav>
+
+            <!-- Dedicated Quick-Access Capture Bar: Photo, Video Record, and Clinical Captures Gallery -->
+            <div class="capture-bar">
+              <button class="cap-btn cap-photo" id="btn-snapshot" title="Capture Clinical Snapshot into Gallery">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                <span>Photo</span>
+              </button>
+              <button class="cap-btn cap-record" id="btn-record" title="Start / Stop Live Video Recording">
+                <svg class="rec-dot-svg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><circle cx="12" cy="12" r="6.5"/></svg>
+                <span id="btn-record-label">Record</span>
+              </button>
+              <button class="cap-btn cap-gallery" id="btn-captures" title="Open Captures Gallery & Doctor Annotation Studio">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                <span>Captures</span>
+                <span class="cap-badge" id="cap-badge">0</span>
+              </button>
+            </div>
 
             <!-- Quick Anatomy Layer Chips (visible in Landscape Side Rail) -->
             <div class="rail-layers">
@@ -300,6 +371,10 @@
             <label class="setting-row">
               <span>Mirror Video</span>
               <input id="chk-mirror" type="checkbox" checked />
+            </label>
+            <label class="setting-row">
+              <span>Auto-save Captures to Downloads</span>
+              <input id="chk-auto-dl" type="checkbox" />
             </label>
             <label class="setting-row">
               <span>Show Thoracic Rib Cage</span>

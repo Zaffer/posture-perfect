@@ -1,4 +1,4 @@
-const CACHE_NAME = "posture-perfect-v2";
+const CACHE_NAME = "posture-perfect-v3";
 const MODEL_CACHE = "posture-perfect-models-v1";
 
 const SHELL_ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
