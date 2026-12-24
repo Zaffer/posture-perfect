@@ -128,14 +128,17 @@ const renderOpts = {
   heatmap: false,
 };
 
-// Initialize hardware capability badge & probe local/OPFS clinical ONNX models
+// Initialize hardware capability badge & dedicated GPU card on load
 detectHardwareCapabilities().then((caps) => {
   hwCaps = caps;
   document.getElementById("hw-capability")!.textContent = caps.summary;
   document.getElementById("settings-hw")!.textContent = caps.summary;
-  const shortHw = caps.webgpu ? "WebGPU" : caps.webgl2 ? "WebGL2" : "WASM";
-  document.getElementById("rail-hw")!.textContent = shortHw;
-  document.getElementById("val-backend")!.textContent = shortHw;
+  const apiLabel = caps.webgpu ? "WebGPU" : caps.webgl2 ? "WebGL2 GPU" : caps.wasmSimd ? "WASM SIMD" : "WASM CPU";
+  document.getElementById("rail-hw")!.textContent = apiLabel;
+  document.getElementById("val-gpu-type")!.textContent = apiLabel;
+  const gpuEl = document.getElementById("val-gpu-adapter")!;
+  gpuEl.textContent = caps.gpuName ?? apiLabel;
+  gpuEl.title = caps.summary;
 });
 
 async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<void> {
@@ -203,6 +206,11 @@ function setEngineSelectValue(id: ClinicalEngineId): void {
   activeEngine = id;
   (document.getElementById("select-model") as HTMLSelectElement).value = id;
   (document.getElementById("settings-model") as HTMLSelectElement).value = id;
+  const modelEl = document.getElementById("val-model");
+  if (modelEl) {
+    modelEl.textContent = ENGINE_VERSION_TAGS[id];
+    modelEl.title = ENGINE_VERSION_TAGS[id];
+  }
 }
 
 void refreshModelPackStatus(true);
@@ -259,11 +267,22 @@ async function ensureEngineLoaded(engineId: ClinicalEngineId): Promise<boolean> 
       onProgress: (msg, pct) => setLoading(true, msg, pct),
     });
     setEngineSelectValue(engineId);
-    const verPill = document.getElementById("version-pill")!;
-    verPill.textContent = ENGINE_VERSION_TAGS[engineId];
-    verPill.classList.remove("hidden");
-    document.getElementById("val-backend")!.textContent = orchestrator.activeBackendLabel;
-    document.getElementById("rail-hw")!.textContent = orchestrator.activeBackendLabel;
+    const modelTag = ENGINE_VERSION_TAGS[engineId];
+    const modelEl = document.getElementById("val-model")!;
+    modelEl.textContent = modelTag;
+    modelEl.title = modelTag;
+
+    const backendParts = orchestrator.activeBackendLabel.split("·").map((s) => s.trim());
+    const accelOnly =
+      backendParts.length > 1
+        ? backendParts[backendParts.length - 1]
+        : hwCaps?.webgpu
+          ? "WebGPU"
+          : hwCaps?.webgl2
+            ? "WebGL2 GPU"
+            : "WASM SIMD";
+    document.getElementById("val-gpu-type")!.textContent = accelOnly;
+    document.getElementById("rail-hw")!.textContent = accelOnly;
     void refreshModelPackStatus(false);
     return true;
   } catch (err) {
@@ -369,6 +388,7 @@ function startDemoMode(): void {
   solver.setHeightCm(hCm);
   demoStartMs = performance.now();
   sourceMode = "demo";
+  document.getElementById("val-model")!.textContent = "Interactive 3D Demo";
   startOverlay.classList.add("hidden");
   setViewMode("split");
 }
@@ -495,6 +515,10 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   document.getElementById("val-pelv")!.textContent = `${m.pelvicTiltDeg >= 0 ? "+" : ""}${m.pelvicTiltDeg.toFixed(1)}°`;
   document.getElementById("val-head")!.textContent =
     m.headTiltDeg !== null ? `${m.headTiltDeg >= 0 ? "+" : ""}${m.headTiltDeg.toFixed(1)}°` : "--";
+  document.getElementById("val-hips")!.textContent =
+    m.hipObliquityDeg !== null
+      ? `${m.hipObliquityDeg >= 0 ? "+" : ""}${m.hipObliquityDeg.toFixed(1)}°`
+      : "--";
 
   if (sourceMode === "demo") {
     document.getElementById("val-fps")!.textContent = "60 fps";
@@ -534,6 +558,9 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   document
     .getElementById("cell-head")!
     .classList.toggle("warn", m.headTiltDeg !== null && Math.abs(m.headTiltDeg) > 4.5);
+  document
+    .getElementById("cell-hips")!
+    .classList.toggle("warn", m.hipObliquityDeg !== null && Math.abs(m.hipObliquityDeg) > 4);
 }
 
 /** Non-blocking async clinical inference step decoupled from the 60 FPS video/AR display loop. */

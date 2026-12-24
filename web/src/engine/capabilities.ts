@@ -2,6 +2,7 @@ export interface HardwareCapabilities {
   webgpu: boolean;
   webgpuAdapter: string | null;
   webgl2: boolean;
+  gpuName: string | null;
   wasmSimd: boolean;
   preferredDelegate: "GPU" | "CPU";
   summary: string;
@@ -23,9 +24,22 @@ function checkWasmSimd(): boolean {
 export async function detectHardwareCapabilities(): Promise<HardwareCapabilities> {
   const wasmSimd = checkWasmSimd();
   let webgl2 = false;
+  let webglRenderer: string | null = null;
   try {
     const c = document.createElement("canvas");
-    webgl2 = Boolean(c.getContext("webgl2"));
+    const gl = c.getContext("webgl2");
+    if (gl) {
+      webgl2 = true;
+      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+      if (dbg) {
+        const raw = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+        if (typeof raw === "string" && raw.trim()) {
+          // Strip ANGLE (...) wrapper for cleaner clinical GPU display
+          const m = raw.match(/ANGLE\s*\([^,]+,\s*([^,()]+)/i);
+          webglRenderer = (m ? m[1] : raw).replace(/Direct3D.*|OpenGL.*|Vulkan.*/i, "").trim();
+        }
+      }
+    }
   } catch {
     webgl2 = false;
   }
@@ -55,10 +69,15 @@ export async function detectHardwareCapabilities(): Promise<HardwareCapabilities
     }
   }
 
+  const gpuName =
+    (webgpuAdapter && webgpuAdapter !== "WebGPU Ready" ? webgpuAdapter : null) ||
+    webglRenderer ||
+    (webgpu ? "WebGPU Adapter" : webgl2 ? "WebGL2 GPU" : "CPU / WASM");
+
   const preferredDelegate: "GPU" | "CPU" = webgpu || webgl2 ? "GPU" : "CPU";
   const parts: string[] = [];
-  if (webgpu) parts.push(`WebGPU${webgpuAdapter ? ` (${webgpuAdapter})` : ""}`);
-  else if (webgl2) parts.push("WebGL2 GPU");
+  if (webgpu) parts.push(`WebGPU${gpuName ? ` (${gpuName})` : ""}`);
+  else if (webgl2) parts.push(`WebGL2${webglRenderer ? ` (${webglRenderer})` : " GPU"}`);
   if (wasmSimd) parts.push("WASM SIMD");
   if (parts.length === 0) parts.push("WASM CPU");
 
@@ -66,6 +85,7 @@ export async function detectHardwareCapabilities(): Promise<HardwareCapabilities
     webgpu,
     webgpuAdapter,
     webgl2,
+    gpuName,
     wasmSimd,
     preferredDelegate,
     summary: parts.join(" · "),

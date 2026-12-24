@@ -236,9 +236,16 @@ button {
 
 .brand-cluster {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
   min-width: 0;
+}
+
+.brand-top-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .score-pill,
@@ -624,6 +631,30 @@ button {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
+}
+
+.sys-cards-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.m-sys {
+  min-width: 0;
+}
+
+.m-sys-val {
+  font-size: 13px !important;
+  color: #5eead4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m-sys-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .m-cell {

@@ -12,7 +12,8 @@ export type DiagnosisKey =
   | "shoulders"
   | "lordosis"
   | "pelvic"
-  | "head";
+  | "head"
+  | "hips";
 
 interface DiagnosisSpec {
   key: DiagnosisKey;
@@ -194,6 +195,29 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
         : Math.abs(v) <= 7
           ? { label: "Mild Lateral Head Tilt", level: "warn" }
           : { label: "Marked Lateral Head Tilt", level: "alert" },
+  },
+  hips: {
+    key: "hips",
+    title: "Pelvic / Hip Obliquity (Levelness)",
+    shortLabel: "Hip Level",
+    plane: "Coronal (Front / Back View)",
+    normalRange: "± 2°",
+    unit: "°",
+    minVal: -12,
+    maxVal: 12,
+    optimalVal: 0,
+    severityDir: "abs",
+    description:
+      "Side-to-side tilt across your left and right hip joints in the coronal plane. Hip drop or hiking often reflects uneven weight shift, leg-length difference, or lateral lumbar compensation.",
+    correctionTip:
+      "Distribute weight 50/50 across both feet, unlock your knees softly, and level both hip crests horizontally.",
+    getLiveValue: (m) => (m?.valid ? m.hipObliquityDeg : null),
+    severityLabel: (v) =>
+      Math.abs(v) <= 2.5
+        ? { label: "Level Pelvis & Hips", level: "good" }
+        : Math.abs(v) <= 5.5
+          ? { label: "Mild Hip Obliquity", level: "warn" }
+          : { label: "Notable Hip Drop / Hike", level: "alert" },
   },
 };
 
@@ -450,7 +474,7 @@ export class DiagnosisExplorerModal {
       ctx.stroke();
     }
 
-    if (this.activeKey === "shoulders" || this.activeKey === "head") {
+    if (this.activeKey === "shoulders" || this.activeKey === "head" || this.activeKey === "hips") {
       this.drawCoronalDiagram(ctx, W, H, v, col);
     } else {
       this.drawSagittalDiagram(ctx, W, H, v, col);
@@ -734,6 +758,35 @@ export class DiagnosisExplorerModal {
     ctx.stroke();
     ctx.restore();
 
+    // Hips line (highlighted when viewing Hip Level)
+    const hipY = H * 0.78;
+    const hipAng = this.activeKey === "hips" ? rad : 0;
+    const hipHalfW = 68;
+    const hlx = cx - Math.cos(hipAng) * hipHalfW;
+    const hly = hipY + Math.sin(hipAng) * hipHalfW;
+    const hrx = cx + Math.cos(hipAng) * hipHalfW;
+    const hry = hipY - Math.sin(hipAng) * hipHalfW;
+
+    ctx.strokeStyle = this.activeKey === "hips" ? col : "#475569";
+    ctx.lineWidth = this.activeKey === "hips" ? 5 : 3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(hlx, hly);
+    ctx.lineTo(hrx, hry);
+    ctx.stroke();
+
+    if (this.activeKey === "hips") {
+      [
+        [hlx, hly],
+        [hrx, hry],
+      ].forEach(([px, py]) => {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(px, py, 7, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
     // Correction arrows
     if (this.activeKey === "shoulders" && Math.abs(v) > 2.5) {
       if (v > 0) {
@@ -743,6 +796,14 @@ export class DiagnosisExplorerModal {
         this.drawArrow(ctx, lx, ly - 14, lx, ly + 34, "#f97316");
         this.drawArrow(ctx, rx, ry + 14, rx, ry - 34, "#f97316");
       }
+    } else if (this.activeKey === "hips" && Math.abs(v) > 2.5) {
+      if (v > 0) {
+        this.drawArrow(ctx, hrx, hry - 14, hrx, hry + 30, "#f97316");
+        this.drawArrow(ctx, hlx, hly + 14, hlx, hly - 30, "#f97316");
+      } else {
+        this.drawArrow(ctx, hlx, hly - 14, hlx, hly + 30, "#f97316");
+        this.drawArrow(ctx, hrx, hry + 14, hrx, hry - 30, "#f97316");
+      }
     } else if (this.activeKey === "head" && Math.abs(v) > 3) {
       const dir = v > 0 ? -1 : 1;
       this.drawArrow(ctx, cx + dir * 48, headY - 12, cx - dir * 24, headY - 12, "#f97316");
@@ -750,11 +811,13 @@ export class DiagnosisExplorerModal {
 
     ctx.fillStyle = col;
     ctx.font = "600 12px Inter, system-ui, sans-serif";
-    ctx.fillText(
-      `${this.activeKey === "shoulders" ? "Shoulder Tilt" : "Head Tilt"}: ${v >= 0 ? "+" : ""}${v.toFixed(1)}°`,
-      16,
-      26
-    );
+    const lbl =
+      this.activeKey === "shoulders"
+        ? "Shoulder Tilt"
+        : this.activeKey === "hips"
+          ? "Hip Obliquity"
+          : "Head Tilt";
+    ctx.fillText(`${lbl}: ${v >= 0 ? "+" : ""}${v.toFixed(1)}°`, 16, 26);
     ctx.fillStyle = "#64748b";
     ctx.font = "500 11px Inter, system-ui, sans-serif";
     ctx.fillText("Green dashed = True Level / Plumb", 14, H - 12);

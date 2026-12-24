@@ -28,17 +28,18 @@
           <!-- Static Top Overlay: Left live status + Right 2-row static quick actions -->
           <header class="top-bar">
             <div class="brand-cluster">
-              <div class="score-pill" id="score-pill" aria-live="polite">
-                <span class="score-dot" id="score-dot"></span>
-                <span class="score-num" id="score-val">--</span>
-                <span class="score-unit">SCORE</span>
+              <div class="brand-top-row">
+                <div class="score-pill" id="score-pill" aria-live="polite">
+                  <span class="score-dot" id="score-dot"></span>
+                  <span class="score-num" id="score-val">--</span>
+                  <span class="score-unit">SCORE</span>
+                </div>
+                <div class="rec-live-pill hidden" id="rec-live-pill">
+                  <span class="rec-pulse"></span>
+                  <span id="rec-live-time">00:00</span>
+                </div>
               </div>
               <div class="view-pill" id="facing-pill">Ready</div>
-              <div class="ver-pill hidden" id="version-pill">v5.0</div>
-              <div class="rec-live-pill hidden" id="rec-live-pill">
-                <span class="rec-pulse"></span>
-                <span id="rec-live-time">00:00</span>
-              </div>
             </div>
 
             <!-- Static Top-Right Quick Access Stack (never moves or duplicates) -->
@@ -167,10 +168,24 @@
                   <span class="m-val" id="val-head">--</span>
                   <span class="m-ref">±3°</span>
                 </button>
-                <div class="m-cell m-runtime">
-                  <span class="m-head"><span class="m-lbl">Runtime</span></span>
-                  <span class="m-val" id="val-fps">--</span>
-                  <span class="m-ref" id="val-backend">GPU</span>
+                <button class="m-cell m-diag" id="cell-hips" data-diag="hips" title="Tap to explore Hip Levelness">
+                  <span class="m-head"><span class="m-lbl">Hip Level</span><span class="m-info">ⓘ</span></span>
+                  <span class="m-val" id="val-hips">--</span>
+                  <span class="m-ref">±2°</span>
+                </button>
+              </div>
+
+              <!-- Dedicated Separate Model & GPU Telemetry Cards -->
+              <div class="sys-cards-row">
+                <div class="m-cell m-sys">
+                  <span class="m-head"><span class="m-lbl">Model</span></span>
+                  <span class="m-val m-sys-val" id="val-model">--</span>
+                  <span class="m-ref" id="val-fps">--</span>
+                </div>
+                <div class="m-cell m-sys">
+                  <span class="m-head"><span class="m-lbl">GPU</span></span>
+                  <span class="m-val m-sys-val" id="val-gpu-type">--</span>
+                  <span class="m-ref m-sys-sub" id="val-gpu-adapter">Detecting...</span>
                 </div>
               </div>
 
