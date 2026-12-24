@@ -7,7 +7,7 @@ import cv2
 
 from posture_perfect.core.registry import register_source
 from posture_perfect.core.types import CameraIntrinsics, Frame
-from posture_perfect.sources.base import FrameSource
+from posture_perfect.sources.base import FrameSource, apply_rotation_and_intrinsics
 
 
 @register_source("webcam")
@@ -21,6 +21,7 @@ class WebcamSource(FrameSource):
         height: int = 720,
         fps: int = 30,
         hfov_deg: float = 78.0,
+        rotate_deg: int = 0,
         mirror: bool = False,
         max_frames: int | None = None,
     ) -> None:
@@ -29,6 +30,7 @@ class WebcamSource(FrameSource):
         self.height = height
         self.fps = fps
         self.hfov_deg = hfov_deg
+        self.rotate_deg = int(rotate_deg) % 360
         self.mirror = mirror
         self.max_frames = max_frames
 
@@ -59,16 +61,15 @@ class WebcamSource(FrameSource):
             ok, bgr = self._cap.read()
             if not ok or bgr is None:
                 continue
-            if self.mirror:
-                bgr = cv2.flip(bgr, 1)
-            h, w = bgr.shape[:2]
-            if w != self.intrinsics.width or h != self.intrinsics.height:
-                self.intrinsics = CameraIntrinsics.from_fov(w, h, hfov_deg=self.hfov_deg)
+            bgr, intr = apply_rotation_and_intrinsics(
+                bgr, rotate_deg=self.rotate_deg, hfov_deg=self.hfov_deg, mirror=self.mirror
+            )
+            self.intrinsics = intr
             yield Frame(
                 image_bgr=bgr,
                 timestamp_s=time.perf_counter() - t_start,
                 frame_idx=idx,
-                intrinsics=self.intrinsics,
+                intrinsics=intr,
             )
             idx += 1
 

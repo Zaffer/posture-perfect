@@ -75,10 +75,13 @@ def cmd_record(
     width: int = typer.Option(1280, help="Capture width"),
     height: int = typer.Option(720, help="Capture height"),
     fps: int = typer.Option(30, help="Capture FPS"),
+    rotate: int = typer.Option(0, help="Rotate video clockwise (0, 90, 180, 270)"),
 ) -> None:
     """Record a raw webcam clip for reproducible head-to-head estimator benchmarking."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    source = create_source("webcam", device=device, width=width, height=height, fps=fps)
+    source = create_source(
+        "webcam", device=device, width=width, height=height, fps=fps, rotate_deg=rotate
+    )
     writer = None
     n_frames = 0
     t0 = time.perf_counter()
@@ -111,6 +114,8 @@ def cmd_run(
     viewer: Optional[str] = typer.Option(None, help="Override viewer plugin"),
     max_frames: Optional[int] = typer.Option(None, help="Stop automatically after N frames"),
     out_dir: Optional[Path] = typer.Option(None, help="Output directory for headless_dump viewer"),
+    rotate: Optional[int] = typer.Option(None, help="Rotate camera clockwise (0, 90, 180, 270)"),
+    mirror: Optional[bool] = typer.Option(None, help="Mirror video horizontally"),
     port: int = typer.Option(8765, help="Port for web_live_3d viewer"),
 ) -> None:
     """Run the composable Posture Perfect pipeline live or on a recorded clip."""
@@ -122,6 +127,10 @@ def cmd_run(
         cfg["source"]["path"] = str(video)
     if max_frames is not None:
         cfg.setdefault("source", {})["max_frames"] = max_frames
+    if rotate is not None:
+        cfg.setdefault("source", {})["rotate_deg"] = int(rotate) % 360
+    if mirror is not None:
+        cfg.setdefault("source", {})["mirror"] = mirror
     if estimator:
         cfg["estimator"] = {"name": estimator}
     if pose_filter:
@@ -133,16 +142,26 @@ def cmd_run(
     if out_dir is not None and cfg.get("viewer", {}).get("name") == "headless_dump":
         cfg["viewer"]["out_dir"] = str(out_dir)
     if cfg.get("viewer", {}).get("name", "web_live_3d") == "web_live_3d":
-        cfg.setdefault("viewer", {})["port"] = port
+        vcfg = cfg.setdefault("viewer", {})
+        vcfg["port"] = port
+        vcfg["initial_rotate_deg"] = int(cfg.get("source", {}).get("rotate_deg", 0)) % 360
+        vcfg["initial_mirror"] = bool(cfg.get("source", {}).get("mirror", False))
+        vcfg["initial_estimator"] = str(cfg.get("estimator", {}).get("name", "mediapipe"))
 
     src, pipeline, vwr = build_from_config(cfg)
     swap_q: queue.Queue[str] = queue.Queue()
+    rot_q: queue.Queue[int] = queue.Queue()
+    mir_q: queue.Queue[bool] = queue.Queue()
     if hasattr(vwr, "on_swap_estimator"):
         vwr.on_swap_estimator = lambda name: swap_q.put(name)
+    if hasattr(vwr, "on_set_rotation"):
+        vwr.on_set_rotation = lambda deg: rot_q.put(deg)
+    if hasattr(vwr, "on_set_mirror"):
+        vwr.on_set_mirror = lambda m: mir_q.put(m)
 
     console.print(
         f"[bold cyan]Running pipeline:[/bold cyan] "
-        f"source={cfg.get('source', {}).get('name', 'webcam')} -> "
+        f"source={cfg.get('source', {}).get('name', 'webcam')} (rot={getattr(src, 'rotate_deg', 0)}°) -> "
         f"estimator={cfg.get('estimator', {}).get('name', 'mediapipe')} -> "
         f"filter={cfg.get('filter', {}).get('name', 'one_euro')} -> "
         f"solver={cfg.get('solver', {}).get('name', 'spine_spline')} -> "
@@ -159,6 +178,20 @@ def cmd_run(
                         pipeline.swap_estimator(new_est)
                     except Exception as exc:
                         console.print(f"[red]Estimator swap failed ({new_est}): {exc}[/red]")
+
+                while not rot_q.empty():
+                    new_deg = rot_q.get_nowait()
+                    console.print(f"[yellow]Rotating camera feed -> {new_deg}°[/yellow]")
+                    src.set_rotation(new_deg)
+                    if hasattr(pipeline.pose_filter, "reset"):
+                        pipeline.pose_filter.reset()
+
+                while not mir_q.empty():
+                    new_mir = mir_q.get_nowait()
+                    console.print(f"[yellow]Mirror camera feed -> {new_mir}[/yellow]")
+                    src.set_mirror(new_mir)
+                    if hasattr(pipeline.pose_filter, "reset"):
+                        pipeline.pose_filter.reset()
 
                 output = pipeline.process_frame(frame)
                 if not vwr.show(output):

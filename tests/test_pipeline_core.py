@@ -115,3 +115,20 @@ def test_one_euro_filter_reduces_high_freq_jitter() -> None:
         raw_zs.append(est.joints_3d["nose"][2])
         filt_zs.append(out.joints_3d["nose"][2])
     assert np.std(filt_zs[10:]) < np.std(raw_zs[10:]) * 0.65
+
+
+def test_portrait_rotation_preserves_focal_length_and_swaps_dims() -> None:
+    from posture_perfect.sources.base import apply_rotation_and_intrinsics
+
+    landscape = np.zeros((720, 1280, 3), dtype=np.uint8)
+    rot0, intr0 = apply_rotation_and_intrinsics(landscape, rotate_deg=0, hfov_deg=78.0)
+    rot90, intr90 = apply_rotation_and_intrinsics(landscape, rotate_deg=90, hfov_deg=78.0)
+    rot270, intr270 = apply_rotation_and_intrinsics(landscape, rotate_deg=270, hfov_deg=78.0)
+
+    assert rot0.shape == (720, 1280, 3)
+    assert rot90.shape == (1280, 720, 3)
+    assert rot270.shape == (1280, 720, 3)
+    assert intr90.width == 720 and intr90.height == 1280
+    assert abs(intr90.fx - intr0.fx) < 1e-6
+    assert abs(intr270.fx - intr0.fx) < 1e-6
+    assert intr90.cx == 360.0 and intr90.cy == 640.0

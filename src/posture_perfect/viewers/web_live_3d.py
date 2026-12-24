@@ -74,6 +74,10 @@ _HTML_PAGE = """<!DOCTYPE html>
   <div class="controls">
     <label style="font-size:12px;color:#94a3b8;">Estimator:</label>
     <select id="est-select"></select>
+    <button id="btn-rot-ccw" title="Rotate camera 90° counter-clockwise">↺ 90°</button>
+    <button id="btn-rot-cw" title="Rotate camera 90° clockwise">↻ 90°</button>
+    <span id="rot-badge" style="font-size:12px;color:#cbd5e1;min-width:34px;text-align:center;">0°</span>
+    <button id="btn-mirror" title="Mirror video horizontally">Mirror</button>
     <button id="btn-ribs" class="active">Ribs</button>
     <button id="btn-scap" class="active">Scapulae</button>
     <button id="btn-limbs" class="active">Limbs</button>
@@ -293,12 +297,44 @@ function updateMetrics(m, estName, totalMs) {
   document.getElementById('m-flags').textContent = (m.flags && m.flags.length) ? m.flags.join(' • ') : 'Aligned / Neutral';
 }
 
-// Populate estimator selector
-fetch('/api/plugins').then(r => r.json()).then(data => {
+// Populate estimator selector & wire rotation/mirror controls
+let currentRot = 0;
+let currentMirror = false;
+
+function syncRotUI() {
+  document.getElementById('rot-badge').textContent = `${currentRot}°`;
+  document.getElementById('btn-mirror').classList.toggle('active', currentMirror);
+}
+
+async function applyRotation(deg) {
+  currentRot = ((deg % 360) + 360) % 360;
+  syncRotUI();
+  await fetch('/api/set_rotation', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rotate_deg: currentRot })
+  });
+}
+
+document.getElementById('btn-rot-cw').onclick = () => applyRotation(currentRot + 90);
+document.getElementById('btn-rot-ccw').onclick = () => applyRotation(currentRot - 90);
+document.getElementById('btn-mirror').onclick = async () => {
+  currentMirror = !currentMirror;
+  syncRotUI();
+  await fetch('/api/set_mirror', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mirror: currentMirror })
+  });
+};
+
+fetch('/api/state').then(r => r.json()).then(st => {
+  currentRot = st.rotate_deg || 0;
+  currentMirror = !!st.mirror;
+  syncRotUI();
   const sel = document.getElementById('est-select');
-  for (const name of (data.estimators || [])) {
+  for (const name of (st.estimators || [])) {
     const opt = document.createElement('option');
     opt.value = name; opt.textContent = name;
+    if (st.active_estimator && st.active_estimator.startsWith(name)) opt.selected = true;
     sel.appendChild(opt);
   }
   sel.onchange = () => fetch('/api/swap_estimator', {
@@ -353,6 +389,11 @@ class WebLive3DViewer(Viewer):
         port: int = 8765,
         jpeg_quality: int = 78,
         on_swap_estimator: Callable[[str], None] | None = None,
+        on_set_rotation: Callable[[int], None] | None = None,
+        on_set_mirror: Callable[[bool], None] | None = None,
+        initial_rotate_deg: int = 0,
+        initial_mirror: bool = False,
+        initial_estimator: str = "",
         start_server: bool = True,
     ) -> None:
         import uvicorn
@@ -363,6 +404,11 @@ class WebLive3DViewer(Viewer):
         self.port = port
         self.jpeg_quality = jpeg_quality
         self.on_swap_estimator = on_swap_estimator
+        self.on_set_rotation = on_set_rotation
+        self.on_set_mirror = on_set_mirror
+        self.rotate_deg = int(initial_rotate_deg) % 360
+        self.mirror = bool(initial_mirror)
+        self.active_estimator = initial_estimator
         self._latest_payload: str | None = None
         self._lock = threading.Lock()
         self._stop = False
@@ -382,13 +428,41 @@ class WebLive3DViewer(Viewer):
         async def get_plugins() -> dict[str, list[str]]:
             return list_plugins()
 
+        @app.get("/api/state")
+        async def get_state() -> dict[str, Any]:
+            return {
+                "estimators": list_plugins()["estimators"],
+                "active_estimator": self.active_estimator,
+                "rotate_deg": self.rotate_deg,
+                "mirror": self.mirror,
+            }
+
         @app.post("/api/swap_estimator")
         async def swap_est(body: dict[str, Any]) -> dict[str, str]:
             name = str(body.get("name", ""))
             if self.on_swap_estimator and name:
+                self.active_estimator = name
                 self.on_swap_estimator(name)
                 return {"status": "ok", "estimator": name}
             return {"status": "ignored"}
+
+        @app.post("/api/set_rotation")
+        async def set_rot(body: dict[str, Any]) -> dict[str, Any]:
+            deg = int(body.get("rotate_deg", 0)) % 360
+            self.rotate_deg = deg
+            if self.on_set_rotation:
+                self.on_set_rotation(deg)
+                return {"status": "ok", "rotate_deg": deg}
+            return {"status": "ignored", "rotate_deg": deg}
+
+        @app.post("/api/set_mirror")
+        async def set_mir(body: dict[str, Any]) -> dict[str, Any]:
+            mir = bool(body.get("mirror", False))
+            self.mirror = mir
+            if self.on_set_mirror:
+                self.on_set_mirror(mir)
+                return {"status": "ok", "mirror": mir}
+            return {"status": "ignored", "mirror": mir}
 
         @app.websocket("/ws")
         async def ws_stream(ws: WebSocket) -> None:
