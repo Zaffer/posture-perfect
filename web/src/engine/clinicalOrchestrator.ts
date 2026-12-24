@@ -1,14 +1,18 @@
 /**
- * Unified composable clinical pose engine orchestrator.
+ * Unified versioned clinical pose engine orchestrator (v1.0 -> v5.1).
  *
- * Supports the full clinical research stack right inside the browser:
- *  - "fusion_nlf"     : NLF-L (117 optical-mocap markers) + DFKI SpinePose-L (9 explicit vertebrae)
- *  - "nlf"            : NLF-L (87 BML-MoVi optical-mocap markers + 30 SMPL+head joints)
- *  - "spinepose"      : DFKI SpinePose-L 2.1 (37 SpineTrack keypoints + 3D Lifter)
- *  - "mediapipe_heavy": MediaPipe Pose Landmarker Heavy (instant CDN fallback)
- *  - "mediapipe_full" : MediaPipe Pose Landmarker Full (instant CDN fallback)
- *  - "mediapipe_lite" : MediaPipe Pose Landmarker Lite (ultra-fast fallback)
+ * Lets clinicians and researchers A/B test every architecture side-by-side:
+ *  - "v5_1_fusion_bioskel": v5.1 · FusionNLF View-Aware + BioSKEL-46DOF (Full Clinical Stack)
+ *  - "v5_0_bioskel"       : v5.0 · NLF-L + BioSKEL-46DOF (BioAMASS OpenSim Biomechanics)
+ *  - "v4_0_fusion_va"     : v4.0 · FusionNLF View-Aware (3D Sagittal + 2D Coronal Fusion)
+ *  - "v3_1_fusion_classic": v3.1 · FusionNLF Classic (NLF-L + SpinePose-L 2D Override)
+ *  - "v3_0_nlf"           : v3.0 · NLF-L Clinical (117 Optical-Mocap Markers)
+ *  - "v2_0_spinepose"     : v2.0 · DFKI SpinePose-L 2.1 (37 SpineTrack + 3D Lifter)
+ *  - "v1_0_mp_heavy"      : v1.0 · MediaPipe 3D Heavy (Instant CDN Fallback)
+ *  - "v1_0_mp_full"       : v1.0 · MediaPipe 3D Full (Instant CDN Fallback)
+ *  - "v1_0_mp_lite"       : v1.0 · MediaPipe 3D Lite (Ultra-Fast Fallback)
  */
+import { BioSkelWebEngine } from "./bioSkelEngine";
 import { NlfWebEngine } from "./nlfEngine";
 import type { OrtBackendPref } from "./ortRuntime";
 import { BrowserPoseEngine, type ModelVariant } from "./poseEngine";
@@ -16,23 +20,39 @@ import { SpinePoseWebEngine } from "./spinePoseEngine";
 import type { CameraIntrinsics, RawPoseEstimate } from "./types";
 
 export type ClinicalEngineId =
-  | "fusion_nlf"
-  | "nlf"
-  | "spinepose"
-  | "mediapipe_heavy"
-  | "mediapipe_full"
-  | "mediapipe_lite";
+  | "v5_1_fusion_bioskel"
+  | "v5_0_bioskel"
+  | "v4_0_fusion_va"
+  | "v3_1_fusion_classic"
+  | "v3_0_nlf"
+  | "v2_0_spinepose"
+  | "v1_0_mp_heavy"
+  | "v1_0_mp_full"
+  | "v1_0_mp_lite";
+
+export const ENGINE_VERSION_TAGS: Record<ClinicalEngineId, string> = {
+  v5_1_fusion_bioskel: "v5.1 FusionNLF+BioSKEL",
+  v5_0_bioskel: "v5.0 NLF+BioSKEL",
+  v4_0_fusion_va: "v4.0 FusionNLF-VA",
+  v3_1_fusion_classic: "v3.1 FusionNLF-Classic",
+  v3_0_nlf: "v3.0 NLF-L 117",
+  v2_0_spinepose: "v2.0 SpinePose-L",
+  v1_0_mp_heavy: "v1.0 MediaPipe-H",
+  v1_0_mp_full: "v1.0 MediaPipe-F",
+  v1_0_mp_lite: "v1.0 MediaPipe-L",
+};
 
 export function isOnnxEngine(id: ClinicalEngineId): boolean {
-  return id === "fusion_nlf" || id === "nlf" || id === "spinepose";
+  return !id.startsWith("v1_0_mp_");
 }
 
 export class ClinicalPoseOrchestrator {
   private mp = new BrowserPoseEngine();
   private nlf = new NlfWebEngine();
   private sp = new SpinePoseWebEngine();
+  private bioSkel = new BioSkelWebEngine();
 
-  public activeEngine: ClinicalEngineId = "nlf";
+  public activeEngine: ClinicalEngineId = "v5_0_bioskel";
   public activeBackendLabel = "WebGPU";
   private lastBbox: [number, number, number, number] | null = null;
   private missCount = 0;
@@ -56,37 +76,50 @@ export class ClinicalPoseOrchestrator {
   ): Promise<void> {
     this.activeEngine = engineId;
     this.resetTracking();
+    const tag = ENGINE_VERSION_TAGS[engineId];
 
-    if (engineId.startsWith("mediapipe_")) {
-      const variant = engineId.replace("mediapipe_", "") as ModelVariant;
-      opts.onProgress?.(`Loading MediaPipe ${variant} (${opts.mpDelegate})...`);
+    if (engineId.startsWith("v1_0_mp_")) {
+      const variant = engineId.replace("v1_0_mp_", "") as ModelVariant;
+      opts.onProgress?.(`Loading ${tag} (${opts.mpDelegate})...`);
       await this.mp.init(variant, opts.mpDelegate);
-      this.activeBackendLabel = this.mp.activeDelegate === "GPU" ? "WebGL2/GPU" : "WASM SIMD";
+      this.activeBackendLabel = `${tag} · ${this.mp.activeDelegate === "GPU" ? "GPU" : "WASM"}`;
       return;
     }
 
-    // For ONNX clinical engines, bootstrap person bbox with lightweight MediaPipe Lite (~5 MB, ~3ms)
-    // only when available, falling back cleanly to centered portrait crop if offline/unavailable.
-    if (!this.mp.activeDelegate || engineId === "nlf" || engineId === "spinepose" || engineId === "fusion_nlf") {
-      try {
-        opts.onProgress?.("Initializing fast person localizer...", 5);
-        await this.mp.init("lite", opts.mpDelegate);
-      } catch {
-        // Non-fatal: NLF/SpinePose can track directly from full-frame portrait crop
-      }
+    // Lightweight MediaPipe Lite bootstrapper for initial person bbox acquisition
+    try {
+      opts.onProgress?.("Initializing fast person localizer...", 4);
+      await this.mp.init("lite", opts.mpDelegate);
+    } catch {
+      // Non-fatal: ONNX engines track cleanly from centered portrait crop
     }
 
-    if (engineId === "nlf") {
+    const needsNlf =
+      engineId === "v3_0_nlf" ||
+      engineId === "v3_1_fusion_classic" ||
+      engineId === "v4_0_fusion_va" ||
+      engineId === "v5_0_bioskel" ||
+      engineId === "v5_1_fusion_bioskel";
+    const needsSp =
+      engineId === "v2_0_spinepose" ||
+      engineId === "v3_1_fusion_classic" ||
+      engineId === "v4_0_fusion_va" ||
+      engineId === "v5_1_fusion_bioskel";
+    const needsBioSkel = engineId === "v5_0_bioskel" || engineId === "v5_1_fusion_bioskel";
+
+    if (needsNlf && !this.nlf.isReady) {
       await this.nlf.init(opts.ortPref, opts.onProgress);
-      this.activeBackendLabel = `NLF · ${this.nlf.activeProvider}`;
-    } else if (engineId === "spinepose") {
-      await this.sp.init(opts.ortPref, true, opts.onProgress);
-      this.activeBackendLabel = `SpinePose · ${this.sp.activeProvider}`;
-    } else if (engineId === "fusion_nlf") {
-      await this.nlf.init(opts.ortPref, opts.onProgress);
-      await this.sp.init(opts.ortPref, false, opts.onProgress);
-      this.activeBackendLabel = `FusionNLF · ${this.nlf.activeProvider}`;
     }
+    if (needsSp) {
+      const wantLifter = engineId === "v2_0_spinepose";
+      await this.sp.init(opts.ortPref, wantLifter, opts.onProgress);
+    }
+    if (needsBioSkel && !this.bioSkel.isReady) {
+      await this.bioSkel.init(opts.ortPref, opts.onProgress);
+    }
+
+    const ep = needsNlf ? this.nlf.activeProvider : this.sp.activeProvider;
+    this.activeBackendLabel = `${tag} · ${ep}`;
   }
 
   private getBootstrapBbox(
@@ -127,41 +160,59 @@ export class ClinicalPoseOrchestrator {
     nowMs: number,
     intr: CameraIntrinsics
   ): Promise<RawPoseEstimate> {
-    if (this.activeEngine.startsWith("mediapipe_")) {
-      return this.mp.estimate(source, nowMs, intr.width, intr.height);
+    const tag = ENGINE_VERSION_TAGS[this.activeEngine];
+
+    if (this.activeEngine.startsWith("v1_0_mp_")) {
+      const est = this.mp.estimate(source, nowMs, intr.width, intr.height);
+      return { ...est, versionTag: tag };
     }
 
     const hintBbox = this.getBootstrapBbox(source, nowMs, intr);
 
-    if (this.activeEngine === "nlf") {
-      const est = await this.nlf.estimate(source, intr, hintBbox);
-      this.updateTrackState(est);
-      return est;
-    }
-
-    if (this.activeEngine === "spinepose") {
+    if (this.activeEngine === "v2_0_spinepose") {
       const est = await this.sp.estimate(source, intr, hintBbox, false);
       this.updateTrackState(est);
-      return est;
+      return { ...est, versionTag: tag };
     }
 
-    // FusionNLF: NLF-L (87 BML-MoVi optical mocap markers + metric 3D body) +
-    //            SpinePose-L (9 explicit vertebral chain landmarks for bare-back / scoliosis curves)
+    // All v3.0 - v5.1 modes begin with NLF-L 117-marker optical mocap pass
     const nlfEst = await this.nlf.estimate(source, intr, hintBbox);
     this.updateTrackState(nlfEst);
-    if (!nlfEst.detected) return nlfEst;
+    if (!nlfEst.detected) return { ...nlfEst, versionTag: tag };
 
-    const spEst = await this.sp.estimate(source, intr, nlfEst.bbox ?? hintBbox, true);
-    if (!spEst.detected || !spEst.spine2d || Object.keys(spEst.spine2d).length < 4) {
-      return nlfEst;
+    let merged: RawPoseEstimate = { ...nlfEst, versionTag: tag };
+
+    // v5.0 / v5.1: refine with BioAMASS-trained BioSKEL-Net 46-DOF OpenSim regressor (<0.3 ms!)
+    if (this.activeEngine === "v5_0_bioskel" || this.activeEngine === "v5_1_fusion_bioskel") {
+      const ref = await this.bioSkel.refine(merged);
+      if (ref) {
+        merged = {
+          ...merged,
+          spine3d: ref.spine3d,
+          bioSkel: ref.bioSkel,
+          inferenceMs: merged.inferenceMs + ref.refineMs,
+        };
+      }
     }
 
-    return {
-      ...nlfEst,
-      engineName: `fusion_nlf:${this.nlf.activeProvider}`,
-      spine2d: spEst.spine2d,
-      inferenceMs: nlfEst.inferenceMs + spEst.inferenceMs,
-    };
+    // v3.1 / v4.0 / v5.1: fuse with DFKI SpinePose-L 9 explicit vertebral spine landmarks
+    if (
+      this.activeEngine === "v3_1_fusion_classic" ||
+      this.activeEngine === "v4_0_fusion_va" ||
+      this.activeEngine === "v5_1_fusion_bioskel"
+    ) {
+      const spEst = await this.sp.estimate(source, intr, merged.bbox ?? hintBbox, true);
+      if (spEst.detected && spEst.spine2d && Object.keys(spEst.spine2d).length >= 4) {
+        merged = {
+          ...merged,
+          spine2d: spEst.spine2d,
+          fusionMode: this.activeEngine === "v3_1_fusion_classic" ? "classic" : "view_aware",
+          inferenceMs: merged.inferenceMs + spEst.inferenceMs,
+        };
+      }
+    }
+
+    return merged;
   }
 
   private updateTrackState(est: RawPoseEstimate): void {
@@ -178,6 +229,7 @@ export class ClinicalPoseOrchestrator {
     this.mp.close();
     await this.nlf.close();
     await this.sp.close();
+    await this.bioSkel.close();
     this.resetTracking();
   }
 }

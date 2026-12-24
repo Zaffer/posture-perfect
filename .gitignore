@@ -11,9 +11,13 @@ web/node_modules/
 # Model weights, caches, and local webcam recordings (keep repo fast & clean)
 weights/
 models/
+!web/public/models/
+!dist/models/
 recordings/
 outputs/
 *.onnx
+!web/public/models/bioskel_46dof.onnx
+!dist/models/bioskel_46dof.onnx
 *.pt
 *.pth
 *.ckpt

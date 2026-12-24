@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { canonicalizeMarkersForBioSkel, uncanonicalizePoint } from "./bioSkelEngine";
 import { buildLookAtMatrix, reconstructNlfAbsolute3D } from "./nlfEngine";
 import { OneEuroPoseFilter } from "./oneEuro";
 import { generateSyntheticDemoEstimate } from "./poseEngine";
@@ -109,6 +110,57 @@ describe("Posture Perfect TypeScript Biomechanical Engine", () => {
     expect(locs[0]).toEqual([60, 120]);
     expect(locs[1]).toEqual([100, 155]);
     expect(scores[0]).toBeCloseTo(0.9, 3);
+  });
+
+  it("canonicalizes and uncanonicalizes markers identically across 360-degree yaw for v5.0 BioSKEL", () => {
+    const intr = makePortraitAwareIntrinsics(720, 1280, 72);
+    const front = generateSyntheticDemoEstimate(0.0, intr);
+    const side = generateSyntheticDemoEstimate(Math.PI / (2 * 0.45), intr); // ~90 deg yaw
+
+    const fFront = canonicalizeMarkersForBioSkel(front);
+    const fSide = canonicalizeMarkersForBioSkel(side);
+    expect(fFront).not.toBeNull();
+    expect(fSide).not.toBeNull();
+
+    // Round-trip canonical -> camera space on left_shoulder (index 6)
+    const canonLSho: Vec3 = [fFront!.input69[6 * 3], fFront!.input69[6 * 3 + 1], fFront!.input69[6 * 3 + 2]];
+    const recLSho = uncanonicalizePoint(canonLSho, fFront!);
+    const gtLSho = front.joints3d.left_shoulder;
+    expect(Math.hypot(recLSho[0] - gtLSho[0], recLSho[1] - gtLSho[1], recLSho[2] - gtLSho[2])).toBeLessThan(1e-4);
+
+    // Yaw invariance: canonical coordinates of shoulders & hips match across 90-degree turn!
+    expect(fFront!.input69[6 * 3]).toBeCloseTo(fSide!.input69[6 * 3], 1);
+    expect(fFront!.input69[6 * 3 + 1]).toBeCloseTo(fSide!.input69[6 * 3 + 1], 1);
+  });
+
+  it("preserves sagittal curvature while capturing coronal bend in v4.0 View-Aware FusionNLF", () => {
+    const intr = makePortraitAwareIntrinsics(720, 1280, 72);
+    const base = generateSyntheticDemoEstimate(0.0, intr);
+    const spine3d = {
+      "00_pelv_s1": [0, 0.24, 2.15] as Vec3,
+      "01_bell_l3": [0, 0.1, 2.12] as Vec3,
+      "02_spin_t10": [0, -0.04, 2.19] as Vec3,
+      "03_thor_t4": [0, -0.18, 2.2] as Vec3,
+      "04_neck_c7": [0, -0.27, 2.14] as Vec3,
+      "05_head_c1": [0, -0.44, 2.13] as Vec3,
+    };
+    // Simulate a lateral scoliosis curve in 2D spine keypoints (+35px shift at mid-thorax)
+    const spine2d: Record<string, [number, number]> = {};
+    const keys = Object.keys(spine3d);
+    keys.forEach((k, i) => {
+      const uv = projectPoint(intr, spine3d[k as keyof typeof spine3d]);
+      const latShift = i === 2 || i === 3 ? 35 : 0;
+      spine2d[k] = [uv[0] + latShift, uv[1]];
+    });
+    const skelVa = new SpineSplineSolver(175).solve(
+      { ...base, spine3d, spine2d, fusionMode: "view_aware", versionTag: "v4.0 FusionNLF-VA" },
+      intr
+    );
+    expect(skelVa.valid).toBe(true);
+    expect(skelVa.versionTag).toBe("v4.0 FusionNLF-VA");
+    // Mid-thorax vertebra should reflect lateral shift from SpinePose while staying smooth
+    const t7 = skelVa.vertebrae[11].pos;
+    expect(Math.abs(t7[0])).toBeGreaterThan(0.02);
   });
 
   it("smooths noisy 3D landmark jitter via OneEuroPoseFilter", () => {

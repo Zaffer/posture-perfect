@@ -16,11 +16,11 @@
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1426'/%3E%3Cpath d='M32 10c4 8-6 14 0 22s-4 14 0 22' stroke='%2314b8a6' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='10' r='4' fill='%2338bdf8'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%23a855f7'/%3E%3Ccircle cx='32' cy='54' r='4' fill='%2338bdf8'/%3E%3C/svg%3E" />
-    <script type="module" crossorigin src="./assets/index-BBL-83xY.js"></script>
+    <script type="module" crossorigin src="./assets/index-LTvvfCuc.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/ort-fg3nyHUx.js">
     <link rel="modulepreload" crossorigin href="./assets/mediapipe-7wAeBDF4.js">
     <link rel="modulepreload" crossorigin href="./assets/three-CNeH7Vfk.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-C7tI3SE6.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-CwBB81tV.css">
   </head>
   <body>
     <div id="app">
@@ -39,6 +39,7 @@
                 <span class="score-unit">SCORE</span>
               </div>
               <div class="view-pill" id="facing-pill">Ready</div>
+              <div class="ver-pill hidden" id="version-pill">v5.0</div>
               <div class="rec-live-pill hidden" id="rec-live-pill">
                 <span class="rec-pulse"></span>
                 <span id="rec-live-time">00:00</span>
@@ -191,6 +192,17 @@
               </div>
             </div>
 
+            <!-- BioAMASS OpenSim 46-DOF Biomechanics Strip (visible when v5.0 / v5.1 active) -->
+            <div class="bioskel-strip hidden" id="bioskel-strip">
+              <div class="bs-title">OpenSim BioSKEL-46DOF (BioAMASS Tuned)</div>
+              <div class="bs-grid">
+                <div class="bs-item"><span>Lumbar E/B</span><strong id="bs-lumbar">--</strong></div>
+                <div class="bs-item"><span>Thorax E/B</span><strong id="bs-thorax">--</strong></div>
+                <div class="bs-item"><span>Cervical E/T</span><strong id="bs-head">--</strong></div>
+                <div class="bs-item"><span>Scapula L/R</span><strong id="bs-scap">--</strong></div>
+              </div>
+            </div>
+
             <!-- View Mode & Visual Analysis Bar (all with icons) -->
             <nav class="control-row">
               <div class="seg-control" role="tablist">
@@ -275,14 +287,17 @@
               </div>
             </label>
             <label class="field">
-              <span>Clinical Pose Engine</span>
+              <span>Clinical Pose Engine (Versioned A/B Suite)</span>
               <select id="select-model">
-                <option value="fusion_nlf">FusionNLF (NLF-L 117-Marker + SpinePose-L · Maximum Clinical)</option>
-                <option value="nlf" selected>NLF-L Clinical (87 Optical-Mocap Markers · WebGPU FP16)</option>
-                <option value="spinepose">DFKI SpinePose-L 2.1 (9 Explicit Vertebrae + 3D Lifter)</option>
-                <option value="mediapipe_heavy">MediaPipe 3D Heavy (Instant Fallback · 30 MB)</option>
-                <option value="mediapipe_full">MediaPipe 3D Full (Instant Fallback · 9 MB)</option>
-                <option value="mediapipe_lite">MediaPipe 3D Lite (Ultra-Fast Fallback · 5 MB)</option>
+                <option value="v5_1_fusion_bioskel">v5.1 · FusionNLF-VA + BioSKEL-46DOF (Full Clinical Stack)</option>
+                <option value="v5_0_bioskel" selected>v5.0 · NLF-L + BioSKEL-46DOF (BioAMASS OpenSim · Best 360°)</option>
+                <option value="v4_0_fusion_va">v4.0 · FusionNLF View-Aware (3D Sagittal + 2D Coronal)</option>
+                <option value="v3_1_fusion_classic">v3.1 · FusionNLF Classic (NLF-L + SpinePose 2D Override)</option>
+                <option value="v3_0_nlf">v3.0 · NLF-L Clinical (117 Optical-Mocap Markers)</option>
+                <option value="v2_0_spinepose">v2.0 · DFKI SpinePose-L 2.1 (9 Explicit Vertebrae · 62 MB)</option>
+                <option value="v1_0_mp_heavy">v1.0 · MediaPipe 3D Heavy (Instant CDN Fallback)</option>
+                <option value="v1_0_mp_full">v1.0 · MediaPipe 3D Full (Instant CDN Fallback)</option>
+                <option value="v1_0_mp_lite">v1.0 · MediaPipe 3D Lite (Ultra-Fast Fallback)</option>
               </select>
             </label>
             <label class="field">
@@ -342,12 +357,15 @@
             <label class="setting-row">
               <span>Clinical Pose Engine</span>
               <select id="settings-model">
-                <option value="fusion_nlf">FusionNLF (NLF-L + SpinePose-L)</option>
-                <option value="nlf">NLF-L Clinical (117 Markers)</option>
-                <option value="spinepose">DFKI SpinePose-L 2.1 (37 kpts)</option>
-                <option value="mediapipe_heavy">MediaPipe Heavy (Fallback)</option>
-                <option value="mediapipe_full">MediaPipe Full (Fallback)</option>
-                <option value="mediapipe_lite">MediaPipe Lite (Fallback)</option>
+                <option value="v5_1_fusion_bioskel">v5.1 · FusionNLF-VA + BioSKEL-46DOF</option>
+                <option value="v5_0_bioskel">v5.0 · NLF-L + BioSKEL-46DOF</option>
+                <option value="v4_0_fusion_va">v4.0 · FusionNLF View-Aware</option>
+                <option value="v3_1_fusion_classic">v3.1 · FusionNLF Classic</option>
+                <option value="v3_0_nlf">v3.0 · NLF-L Clinical (117 Markers)</option>
+                <option value="v2_0_spinepose">v2.0 · DFKI SpinePose-L 2.1</option>
+                <option value="v1_0_mp_heavy">v1.0 · MediaPipe Heavy</option>
+                <option value="v1_0_mp_full">v1.0 · MediaPipe Full</option>
+                <option value="v1_0_mp_lite">v1.0 · MediaPipe Lite</option>
               </select>
             </label>
             <label class="setting-row">

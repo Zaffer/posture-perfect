@@ -12,7 +12,7 @@
 const BASE_URL_STORAGE_KEY = "pp_model_base_url";
 
 export interface ModelSpec {
-  id: "nlf" | "spinepose" | "spinepose_lifter";
+  id: "nlf" | "spinepose" | "spinepose_lifter" | "bioskel";
   filename: string;
   label: string;
   approxMb: number;
@@ -36,6 +36,12 @@ export const CLINICAL_MODELS: Record<ModelSpec["id"], ModelSpec> = {
     filename: "spinepose_lifter_fp16.onnx",
     label: "SpinePose 3D Lifter (FP16)",
     approxMb: 5,
+  },
+  bioskel: {
+    id: "bioskel",
+    filename: "bioskel_46dof.onnx",
+    label: "v5.0 BioSKEL-Net 46-DOF OpenSim",
+    approxMb: 2,
   },
 };
 
@@ -103,6 +109,7 @@ export async function importLocalModelFile(file: File): Promise<{ matchedId: Mod
   const lower = file.name.toLowerCase();
   let matched: ModelSpec | null = null;
   if (lower.includes("nlf")) matched = CLINICAL_MODELS.nlf;
+  else if (lower.includes("bioskel")) matched = CLINICAL_MODELS.bioskel;
   else if (lower.includes("lifter")) matched = CLINICAL_MODELS.spinepose_lifter;
   else if (lower.includes("spinepose")) matched = CLINICAL_MODELS.spinepose;
 
@@ -124,6 +131,7 @@ export async function getCachedModelSizes(): Promise<Record<ModelSpec["id"], num
     nlf: null,
     spinepose: null,
     spinepose_lifter: null,
+    bioskel: null,
   };
   const dir = await getOpfsModelsDir();
   if (!dir) return out;

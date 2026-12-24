@@ -2,6 +2,7 @@ import "./style.css";
 import { detectHardwareCapabilities, type HardwareCapabilities } from "./engine/capabilities";
 import {
   ClinicalPoseOrchestrator,
+  ENGINE_VERSION_TAGS,
   isOnnxEngine,
   type ClinicalEngineId,
 } from "./engine/clinicalOrchestrator";
@@ -101,7 +102,7 @@ let rotateDeg = 0;
 let mirrorVideo = true;
 let portraitFill = true;
 let autoDownloadCaptures = false;
-let activeEngine: ClinicalEngineId = "nlf";
+let activeEngine: ClinicalEngineId = "v5_0_bioskel";
 let targetHz = 0; // 0 = Max Speed, >0 = throttled Hz, -1 = Manual Capture
 let ortBackendPref: OrtBackendPref = "auto";
 let activeStream: MediaStream | null = null;
@@ -148,48 +149,55 @@ async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<vo
   const sizes = await getCachedModelSizes();
   let nlfAvail = sizes.nlf !== null;
   let spAvail = sizes.spinepose !== null;
+  let bioAvail = sizes.bioskel !== null;
 
   const baseUrl = getModelBaseUrl();
-  if (!nlfAvail) {
+  const probeModel = async (filename: string): Promise<boolean> => {
     try {
-      const r = await fetch(`${baseUrl}nlf_l_clinical_117_fp16.onnx`, { method: "HEAD" });
-      if (r.ok && !(r.headers.get("content-type") ?? "").includes("text/html")) nlfAvail = true;
+      const r = await fetch(`${baseUrl}${filename}`, { method: "HEAD" });
+      return r.ok && !(r.headers.get("content-type") ?? "").includes("text/html");
     } catch {
-      // Not hosted locally
+      return false;
     }
-  }
-  if (!spAvail) {
-    try {
-      const r = await fetch(`${baseUrl}spinepose_l_fp16.onnx`, { method: "HEAD" });
-      if (r.ok && !(r.headers.get("content-type") ?? "").includes("text/html")) spAvail = true;
-    } catch {
-      // Not hosted locally
-    }
-  }
+  };
+  if (!nlfAvail) nlfAvail = await probeModel("nlf_l_clinical_117_fp16.onnx");
+  if (!spAvail) spAvail = await probeModel("spinepose_l_fp16.onnx");
+  if (!bioAvail) bioAvail = await probeModel("bioskel_46dof.onnx");
 
   const cachedParts: string[] = [];
   if (sizes.nlf) cachedParts.push(`NLF ${(sizes.nlf / 1e6).toFixed(0)}MB`);
   if (sizes.spinepose) cachedParts.push(`SP ${(sizes.spinepose / 1e6).toFixed(0)}MB`);
+  if (sizes.bioskel) cachedParts.push(`BioSKEL ${(sizes.bioskel / 1e6).toFixed(1)}MB`);
   opfsEl.textContent = cachedParts.length ? `Cached: ${cachedParts.join(" · ")}` : "Empty";
 
-  if (nlfAvail && spAvail) {
+  if (nlfAvail && spAvail && bioAvail) {
     startStatusEl.textContent =
-      "SOTA Clinical ONNX ready: NLF-L (117 markers) + DFKI SpinePose-L (9 vertebrae).";
+      "Full Clinical Suite ready: v5.1 FusionNLF-VA + BioSKEL-46DOF (NLF-L + SpinePose-L + BioAMASS OpenSim).";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("fusion_nlf");
+    if (autoSelectOnFirstLoad) setEngineSelectValue("v5_1_fusion_bioskel");
+  } else if (nlfAvail && bioAvail) {
+    startStatusEl.textContent =
+      "SOTA Clinical ONNX ready: v5.0 NLF-L + BioSKEL-46DOF (BioAMASS OpenSim).";
+    startStatusEl.classList.remove("warn");
+    if (autoSelectOnFirstLoad) setEngineSelectValue("v5_0_bioskel");
+  } else if (nlfAvail && spAvail) {
+    startStatusEl.textContent =
+      "SOTA Clinical ONNX ready: v4.0 FusionNLF View-Aware (NLF-L + SpinePose-L).";
+    startStatusEl.classList.remove("warn");
+    if (autoSelectOnFirstLoad) setEngineSelectValue("v4_0_fusion_va");
   } else if (nlfAvail) {
-    startStatusEl.textContent = "SOTA Clinical ONNX ready: NLF-L (117 optical-mocap markers).";
+    startStatusEl.textContent = "SOTA Clinical ONNX ready: v3.0 NLF-L (117 optical-mocap markers).";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("nlf");
+    if (autoSelectOnFirstLoad) setEngineSelectValue("v3_0_nlf");
   } else if (spAvail) {
-    startStatusEl.textContent = "DFKI SpinePose-L ONNX ready (37 SpineTrack + 9 vertebrae).";
+    startStatusEl.textContent = "DFKI SpinePose-L ONNX ready: v2.0 (37 SpineTrack + 9 vertebrae).";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("spinepose");
+    if (autoSelectOnFirstLoad) setEngineSelectValue("v2_0_spinepose");
   } else {
     startStatusEl.textContent =
-      "ONNX packs not yet cached on this host. Import .onnx files once in Settings (⚙) or run locally, or use MediaPipe fallback.";
+      "Large ONNX packs not cached on this host yet (v5.0 BioSKEL 2.2 MB is bundled). Import NLF/SpinePose .onnx files once in Settings (⚙) or run locally, or start with v1.0 MediaPipe.";
     startStatusEl.classList.add("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("mediapipe_heavy");
+    if (autoSelectOnFirstLoad) setEngineSelectValue("v1_0_mp_heavy");
   }
 }
 
@@ -253,6 +261,9 @@ async function ensureEngineLoaded(engineId: ClinicalEngineId): Promise<boolean> 
       onProgress: (msg, pct) => setLoading(true, msg, pct),
     });
     setEngineSelectValue(engineId);
+    const verPill = document.getElementById("version-pill")!;
+    verPill.textContent = ENGINE_VERSION_TAGS[engineId];
+    verPill.classList.remove("hidden");
     document.getElementById("val-backend")!.textContent = orchestrator.activeBackendLabel;
     document.getElementById("rail-hw")!.textContent = orchestrator.activeBackendLabel;
     void refreshModelPackStatus(false);
@@ -498,6 +509,19 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   } else if (inferMsEma > 0) {
     const hzTxt = inferHzEma >= 10 ? `${Math.round(inferHzEma)}Hz` : `${inferHzEma.toFixed(1)}Hz`;
     document.getElementById("val-fps")!.textContent = `${hzTxt} · ${Math.round(inferMsEma)}ms`;
+  }
+
+  // Update OpenSim BioSKEL-46DOF live telemetry strip when v5.0 / v5.1 is active
+  const bioStrip = document.getElementById("bioskel-strip")!;
+  if (m.bioSkel) {
+    bioStrip.classList.remove("hidden");
+    const b = m.bioSkel;
+    document.getElementById("bs-lumbar")!.textContent = `${b.lumbarExtDeg.toFixed(0)}° / ${b.lumbarBendDeg.toFixed(0)}°`;
+    document.getElementById("bs-thorax")!.textContent = `${b.thoraxExtDeg.toFixed(0)}° / ${b.thoraxBendDeg.toFixed(0)}°`;
+    document.getElementById("bs-head")!.textContent = `${b.headExtDeg.toFixed(0)}° / ${b.headTwistDeg.toFixed(0)}°`;
+    document.getElementById("bs-scap")!.textContent = `${b.scapulaElevLDeg.toFixed(0)}° / ${b.scapulaElevRDeg.toFixed(0)}°`;
+  } else {
+    bioStrip.classList.add("hidden");
   }
 
   document.getElementById("cell-cva")!.classList.toggle("warn", m.cvaDeg < 48);

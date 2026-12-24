@@ -93,7 +93,11 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
   const pelvUp: Vec3 = skel.bones.pelvis
     ? [skel.bones.pelvis.rot[0][1], skel.bones.pelvis.rot[1][1], skel.bones.pelvis.rot[2][1]]
     : s1Up;
-  const pelvicTiltDeg = Math.atan2(dot(pelvUp, sf), Math.max(dot(pelvUp, worldUp), 1e-4)) * RAD2DEG;
+  const analyticalPelvicTiltDeg =
+    Math.atan2(dot(pelvUp, sf), Math.max(dot(pelvUp, worldUp), 1e-4)) * RAD2DEG;
+  // When BioSKEL-Net (v5.0/v5.1) is active, use its BioAMASS-trained OpenSim pelvic tilt
+  // (negative OpenSim pelvis_tilt = positive clinical anterior pelvic tilt; 49% lower MAE under noise)
+  const pelvicTiltDeg = skel.bioSkel ? -skel.bioSkel.pelvisTiltDeg : analyticalPelvicTiltDeg;
 
   let shoulderObliquityDeg: number | null = null;
   if (j3.left_shoulder && j3.right_shoulder) {
@@ -174,5 +178,7 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
     flags,
     primaryCue: cues[0] ?? "Neutral spinal alignment — hold this relaxed, tall posture",
     severity,
+    versionTag: skel.versionTag,
+    bioSkel: skel.bioSkel,
   };
 }

@@ -34,15 +34,38 @@ export function projectPoint(intr: CameraIntrinsics, p: Vec3): Vec2 {
   return [intr.fx * (p[0] / z) + intr.cx, intr.fy * (p[1] / z) + intr.cy];
 }
 
+export interface BioSkelTelemetry {
+  pelvisTiltDeg: number;
+  pelvisListDeg: number;
+  lumbarBendDeg: number;
+  lumbarExtDeg: number;
+  lumbarTwistDeg: number;
+  thoraxBendDeg: number;
+  thoraxExtDeg: number;
+  thoraxTwistDeg: number;
+  headBendDeg: number;
+  headExtDeg: number;
+  headTwistDeg: number;
+  scapulaAbdRDeg: number;
+  scapulaElevRDeg: number;
+  scapulaRotRDeg: number;
+  scapulaAbdLDeg: number;
+  scapulaElevLDeg: number;
+  scapulaRotLDeg: number;
+}
+
 export interface RawPoseEstimate {
   detected: boolean;
   engineName: string;
+  versionTag?: string;
+  fusionMode?: "classic" | "view_aware";
   joints3d: Record<string, Vec3>;
   joints2d: Record<string, Vec2>;
   confidences: Record<string, number>;
   spine2d?: Record<string, Vec2>;
   spine3d?: Record<string, Vec3>;
   anatomicalMarkers3d?: Record<string, Vec3>;
+  bioSkel?: BioSkelTelemetry;
   bbox?: [number, number, number, number];
   isCameraSpace: boolean;
   inferenceMs: number;
@@ -79,6 +102,8 @@ export interface PostureSkeleton3D {
   scapulaPolys3d: Record<string, Vec3[]>;
   pelvisRing3d: Vec3[] | null;
   joints3d: Record<string, Vec3>;
+  bioSkel?: BioSkelTelemetry;
+  versionTag?: string;
   intrinsics: CameraIntrinsics;
 }
 
@@ -98,4 +123,6 @@ export interface PostureMetrics {
   flags: string[];
   primaryCue: string;
   severity: "good" | "warn" | "alert";
+  versionTag?: string;
+  bioSkel?: BioSkelTelemetry;
 }

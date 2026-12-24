@@ -236,6 +236,20 @@ button {
   color: var(--sky);
 }
 
+.ver-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(20, 184, 166, 0.16);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(20, 184, 166, 0.4);
+  color: #5eead4;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
 .top-actions {
   display: flex;
   align-items: center;
@@ -1791,6 +1805,44 @@ button {
   background: rgba(20, 184, 166, 0.14);
   padding: 4px 8px;
   border-radius: 6px;
+}
+
+.bioskel-strip {
+  background: rgba(20, 184, 166, 0.08);
+  border: 1px solid rgba(20, 184, 166, 0.28);
+  border-radius: 10px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bs-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  color: #5eead4;
+}
+
+.bs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px 10px;
+}
+
+.bs-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.bs-item strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .sheet-footer {

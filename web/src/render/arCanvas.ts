@@ -361,9 +361,11 @@ export function buildClinicalSnapshotCanvas(
   sourceCanvas: HTMLCanvasElement,
   metrics: PostureMetrics | null
 ): HTMLCanvasElement {
+  const hasBio = Boolean(metrics?.bioSkel);
+  const footerH = hasBio ? 142 : 116;
   const out = document.createElement("canvas");
   out.width = sourceCanvas.width;
-  out.height = sourceCanvas.height + 114;
+  out.height = sourceCanvas.height + footerH;
   const ctx = out.getContext("2d")!;
 
   ctx.fillStyle = "#070d19";
@@ -373,7 +375,7 @@ export function buildClinicalSnapshotCanvas(
   // Clean clinical report footer strip
   const y0 = sourceCanvas.height;
   ctx.fillStyle = "#0f172a";
-  ctx.fillRect(0, y0, out.width, 114);
+  ctx.fillRect(0, y0, out.width, footerH);
   ctx.strokeStyle = "#1e293b";
   ctx.beginPath();
   ctx.moveTo(0, y0);
@@ -381,26 +383,37 @@ export function buildClinicalSnapshotCanvas(
   ctx.stroke();
 
   const scale = Math.max(Math.min(out.width / 640, 1.15), 0.78);
+  const ver = metrics?.versionTag ? ` · ${metrics.versionTag}` : "";
   ctx.fillStyle = "#f8fafc";
-  ctx.font = `700 ${Math.round(17 * scale)}px Inter, system-ui, sans-serif`;
+  ctx.font = `700 ${Math.round(16 * scale)}px Inter, system-ui, sans-serif`;
   ctx.fillText(
     metrics && metrics.valid
-      ? `POSTURE PERFECT · Score ${metrics.postureScore}/100 (${metrics.facingLabel})`
-      : "POSTURE PERFECT · Clinical Snapshot",
+      ? `POSTURE PERFECT${ver} · Score ${metrics.postureScore}/100 (${metrics.facingLabel})`
+      : `POSTURE PERFECT${ver} · Clinical Snapshot`,
     16,
-    y0 + 30
+    y0 + 28
   );
   if (metrics && metrics.valid) {
     ctx.fillStyle = "#94a3b8";
-    ctx.font = `500 ${Math.round(13.5 * scale)}px Inter, system-ui, sans-serif`;
+    ctx.font = `500 ${Math.round(13 * scale)}px Inter, system-ui, sans-serif`;
     ctx.fillText(
-      `CVA ${metrics.cvaDeg.toFixed(1)}°  ·  SVA ${metrics.svaCm >= 0 ? "+" : ""}${metrics.svaCm.toFixed(1)}cm  ·  Kyph ${metrics.thoracicKyphosisDeg.toFixed(0)}°  ·  Lord ${metrics.lumbarLordosisDeg.toFixed(0)}°`,
+      `CVA ${metrics.cvaDeg.toFixed(1)}°  ·  SVA ${metrics.svaCm >= 0 ? "+" : ""}${metrics.svaCm.toFixed(1)}cm  ·  Kyph ${metrics.thoracicKyphosisDeg.toFixed(0)}°  ·  Lord ${metrics.lumbarLordosisDeg.toFixed(0)}°  ·  Pelv ${metrics.pelvicTiltDeg.toFixed(1)}°`,
       16,
-      y0 + 58
+      y0 + 54
     );
+    if (metrics.bioSkel) {
+      const b = metrics.bioSkel;
+      ctx.fillStyle = "#5eead4";
+      ctx.font = `500 ${Math.round(12.5 * scale)}px Inter, system-ui, sans-serif`;
+      ctx.fillText(
+        `OpenSim BioSKEL: Lumb Ext ${b.lumbarExtDeg.toFixed(1)}° / Bend ${b.lumbarBendDeg.toFixed(1)}°  ·  Thor Ext ${b.thoraxExtDeg.toFixed(1)}°  ·  Scap Elev L/R ${b.scapulaElevLDeg.toFixed(0)}°/${b.scapulaElevRDeg.toFixed(0)}°`,
+        16,
+        y0 + 80
+      );
+    }
     ctx.fillStyle = "#38bdf8";
-    ctx.font = `500 ${Math.round(13.5 * scale)}px Inter, system-ui, sans-serif`;
-    ctx.fillText(`Guidance: ${metrics.primaryCue}`, 16, y0 + 88);
+    ctx.font = `500 ${Math.round(13 * scale)}px Inter, system-ui, sans-serif`;
+    ctx.fillText(`Guidance: ${metrics.primaryCue}`, 16, y0 + (hasBio ? 110 : 84));
   }
   return out;
 }

@@ -255,10 +255,88 @@ function extractExplicitSpine3d(
   camShift: Vec3,
   intr: CameraIntrinsics,
   pS1: Vec3,
-  pC1: Vec3
+  pC1: Vec3,
+  shoulderRight: Vec3,
+  thoraxFwd: Vec3,
+  frontalRatio: number
 ): { ts: number[]; pts: Vec3[] } | null {
   const s3Entries = est.spine3d ? Object.entries(est.spine3d) : [];
   const s2Entries = est.spine2d ? Object.entries(est.spine2d) : [];
+
+  // 0. v4.0 / v5.1 VIEW-AWARE BIOMECHANICAL FUSION:
+  //    When BOTH volumetric metric 3D spine (NLF/BioSKEL) AND dense 9-point visual 2D spine
+  //    (SpinePose) are present, decompose SpinePose's deviation into coronal (lateral scoliosis)
+  //    vs sagittal (AP kyphosis/lordosis): trust SpinePose heavily for coronal/lateral curvature
+  //    in front/back views while preserving NLF/BioSKEL's volumetric 3D sagittal curvature in side views!
+  if (
+    est.fusionMode === "view_aware" &&
+    est.isCameraSpace &&
+    s3Entries.length >= 5 &&
+    s2Entries.length >= 5
+  ) {
+    const pts3 = s3Entries
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([, v]) => [...v] as Vec3)
+      .sort((a, b) => b[1] - a[1]);
+    const clean3: Vec3[] = [pts3[0]];
+    for (let i = 1; i < pts3.length; i++) {
+      if (norm(sub(pts3[i], clean3[clean3.length - 1])) >= 0.03) clean3.push(pts3[i]);
+    }
+
+    if (clean3.length >= 4 && clean3[0][1] > clean3[clean3.length - 1][1] + 0.12) {
+      const cum3: number[] = [0];
+      for (let i = 1; i < clean3.length; i++) cum3.push(cum3[i - 1] + norm(sub(clean3[i], clean3[i - 1])));
+      const tot3 = Math.max(cum3[cum3.length - 1], 1e-6);
+      const ts3 = cum3.map((c) => c / tot3);
+
+      // Unproject SpinePose's 9 visual 2D landmarks onto NLF/BioSKEL's depth profile
+      const nlfAt = (f: number) => evalNaturalCubicSpline3D(ts3, clean3, [f])[0];
+      const ordered2 = s2Entries.sort((a, b) => a[0].localeCompare(b[0]));
+      const raw2: Vec3[] = ordered2.map(([, uv], idxK) => {
+        const frac = idxK / Math.max(ordered2.length - 1, 1);
+        const ref3 = nlfAt(frac);
+        const z = ref3[2];
+        return [((uv[0] - intr.cx) * z) / intr.fx, ((uv[1] - intr.cy) * z) / intr.fy, z];
+      });
+      raw2.sort((a, b) => b[1] - a[1]);
+      const clean2: Vec3[] = [raw2[0]];
+      for (let i = 1; i < raw2.length; i++) {
+        if (norm(sub(raw2[i], clean2[clean2.length - 1])) >= 0.035) clean2.push(raw2[i]);
+      }
+      if (clean2[clean2.length - 1][1] - clean3[clean3.length - 1][1] > 0.04) {
+        clean2.push(clean3[clean3.length - 1]);
+      }
+      if (clean3[0][1] - clean2[0][1] > 0.06) {
+        clean2.unshift(clean3[0]);
+      }
+
+      if (clean2.length >= 4) {
+        const cum2: number[] = [0];
+        for (let i = 1; i < clean2.length; i++) cum2.push(cum2[i - 1] + norm(sub(clean2[i], clean2[i - 1])));
+        const tot2 = Math.max(cum2[cum2.length - 1], 1e-6);
+        const ts2 = cum2.map((c) => c / tot2);
+
+        // Sample both curves at 9 uniform arc fractions and blend axis-by-axis!
+        const sampleFracs = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0];
+        const curveNlf = evalNaturalCubicSpline3D(ts3, clean3, sampleFracs);
+        const curveSp = evalNaturalCubicSpline3D(ts2, clean2, sampleFracs);
+
+        // High coronal trust (0.25 -> 0.85) in front/back views; conservative sagittal trust (0.22)
+        // so clothed side profiles never flatten true volumetric kyphosis/lordosis!
+        const wCoronal = 0.25 + 0.6 * frontalRatio;
+        const wSagittal = 0.22;
+        const fused: Vec3[] = sampleFracs.map((_, idx) => {
+          const pn = curveNlf[idx];
+          const ps = curveSp[idx];
+          const delta = sub(ps, pn);
+          const dCor = dot(delta, shoulderRight);
+          const dSag = dot(delta, thoraxFwd);
+          return add(add(pn, scale(shoulderRight, wCoronal * dCor)), scale(thoraxFwd, wSagittal * dSag));
+        });
+        return { ts: sampleFracs, pts: fused };
+      }
+    }
+  }
 
   // 1. Direct metric 3D camera-space spine (e.g. NLF SMPL+head_30: pelv -> bell -> spin -> thor -> neck -> head)
   //    when no denser explicit 2D spine override (SpinePose) is present
@@ -553,7 +631,16 @@ export class SpineSplineSolver {
     const pC7 = add(sub(midShoulder, scale(thoraxFwd, 0.03 * hs)), scale(trunkUp, 0.025 * hs));
     const pC1 = sub(sub(midEar, scale(headUp, 0.035 * hs)), scale(headFwd, 0.015 * hs));
 
-    const explicitSpine = extractExplicitSpine3d(est, camShift, intr, pS1, pC1);
+    const explicitSpine = extractExplicitSpine3d(
+      est,
+      camShift,
+      intr,
+      pS1,
+      pC1,
+      shoulderRight,
+      thoraxFwd,
+      frontalRatio
+    );
     let vertCenters: Vec3[];
     if (explicitSpine) {
       vertCenters = evalNaturalCubicSpline3D(explicitSpine.ts, explicitSpine.pts, VERTEBRA_ARC_FRACTIONS);
@@ -730,6 +817,8 @@ export class SpineSplineSolver {
       scapulaPolys3d,
       pelvisRing3d,
       joints3d: j3,
+      bioSkel: est.bioSkel,
+      versionTag: est.versionTag,
       intrinsics: intr,
     };
   }
