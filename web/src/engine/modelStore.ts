@@ -72,7 +72,7 @@ async function getOpfsModelsDir(): Promise<FileSystemDirectoryHandle | null> {
   if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) return null;
   try {
     const root = await navigator.storage.getDirectory();
-    return await root.getDirectoryHandle("posture-perfect-models", { create: true });
+    return await root.getDirectoryHandle("posture-perfect-models-v2", { create: true });
   } catch {
     return null;
   }

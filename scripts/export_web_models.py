@@ -25,8 +25,8 @@ from pathlib import Path
 
 import numpy as np
 import onnx
+from onnx import TensorProto, helper, numpy_helper
 import onnxruntime as ort
-from onnxruntime.transformers import float16
 import torch
 import torchvision  # noqa: F401 - required before torch.jit.load
 
@@ -104,17 +104,55 @@ class NLFClinicalONNX(torch.nn.Module):
         return coords2d_px, coords3d_m, unc
 
 
-def convert_to_fp16(src_path: Path, dst_path: Path, op_block_list: list[str]) -> None:
+def convert_to_fp16(src_path: Path, dst_path: Path, min_elems: int = 128) -> None:
+    """Universal WebGPU + WASM compatible W16A32 compression:
+    Stores all large FP32 weight initializers (>= min_elems) as FP16 (cutting model download
+    size by 50%) and inserts an ONNX Cast(FLOAT16 -> FLOAT) node right before each weight's
+    consumers. Every compute op (Conv, Mul, Div, Sigmoid, Add, Softmax, etc.) executes in
+    standard FP32, guaranteeing 100% compatibility across WebGPU (with or without shader-f16)
+    and WASM SIMD CPU with zero missing-kernel errors.
+    """
     model = onnx.load(str(src_path))
-    model_fp16 = float16.convert_float_to_float16(
-        model,
-        min_positive_val=1e-7,
-        max_finite_val=65504.0,
-        keep_io_types=True,
-        disable_shape_infer=False,
-        op_block_list=op_block_list,
-    )
-    onnx.save(model_fp16, str(dst_path))
+    graph = model.graph
+
+    cast_nodes: list[onnx.NodeProto] = []
+    converted_names: dict[str, str] = {}
+
+    for init in graph.initializer:
+        if init.data_type != TensorProto.FLOAT:
+            continue
+        arr = numpy_helper.to_array(init)
+        if arr.size < min_elems:
+            continue
+        # Clamp safely within finite FP16 range before casting
+        arr_f16 = np.clip(arr, -65504.0, 65504.0).astype(np.float16)
+        f16_name = f"{init.name}__w16"
+        orig_name = init.name
+        converted_names[orig_name] = f16_name
+
+        # Replace initializer payload in-place with FP16 tensor under f16_name
+        new_init = numpy_helper.from_array(arr_f16, name=f16_name)
+        init.CopyFrom(new_init)
+
+        # Insert Cast(f16_name -> orig_name, to=FLOAT) at top of graph
+        cast_nodes.append(
+            helper.make_node(
+                "Cast",
+                inputs=[f16_name],
+                outputs=[orig_name],
+                name=f"Cast_w16_{len(cast_nodes)}",
+                to=TensorProto.FLOAT,
+            )
+        )
+
+    # Prepend all Cast nodes so every original consumer receives FP32 seamlessly
+    if cast_nodes:
+        existing_nodes = list(graph.node)
+        del graph.node[:]
+        graph.node.extend(cast_nodes)
+        graph.node.extend(existing_nodes)
+
+    onnx.save(model, str(dst_path))
 
 
 def export_nlf(weights_path: Path, out_dir: Path, keep_fp32: bool = False) -> None:
@@ -154,12 +192,8 @@ def export_nlf(weights_path: Path, out_dir: Path, keep_fp32: bool = False) -> No
         dynamo=False,
     )
 
-    print(f"  Converting to WebGPU-ready FP16 (FP32 I/O & Softmax) -> {fp16_path} ...")
-    convert_to_fp16(
-        fp32_path,
-        fp16_path,
-        op_block_list=["Softmax", "ReduceSum", "Softplus", "Resize", "LayerNormalization"],
-    )
+    print(f"  Converting to universal WebGPU/WASM W16A32 FP16-weight ONNX -> {fp16_path} ...")
+    convert_to_fp16(fp32_path, fp16_path)
 
     # Verify parity between PyTorch FP32 and ONNX FP16
     with torch.inference_mode():
@@ -198,10 +232,10 @@ def export_spinepose(cache_dir: Path, out_dir: Path) -> None:
     lift_src = cache_dir / "spinepose_lifter_8xb256-90e_simspine-37x2.onnx"
 
     if sp_src.exists():
-        print(f"\n[2/3] Converting SpinePose-L -> FP16 ...")
+        print(f"\n[2/3] Converting SpinePose-L -> universal W16A32 FP16-weight ONNX ...")
         t0 = time.perf_counter()
         sp_dst = out_dir / "spinepose_l_fp16.onnx"
-        convert_to_fp16(sp_src, sp_dst, op_block_list=["Softmax", "LayerNormalization", "Resize"])
+        convert_to_fp16(sp_src, sp_dst)
         # Verify numeric parity
         dummy = np.random.randn(1, 3, 256, 192).astype(np.float32)
         s_ref = ort.InferenceSession(str(sp_src), providers=["CPUExecutionProvider"])
@@ -223,10 +257,10 @@ def export_spinepose(cache_dir: Path, out_dir: Path) -> None:
         print(f"  WARNING: {sp_src} not found in cache; skipping SpinePose-L.")
 
     if lift_src.exists():
-        print(f"\n[3/3] Converting SpinePose 3D Lifter -> FP16 ...")
+        print(f"\n[3/3] Converting SpinePose 3D Lifter -> universal W16A32 FP16-weight ONNX ...")
         t0 = time.perf_counter()
         lift_dst = out_dir / "spinepose_lifter_fp16.onnx"
-        convert_to_fp16(lift_src, lift_dst, op_block_list=["LayerNormalization"])
+        convert_to_fp16(lift_src, lift_dst)
         dummy2d = np.random.randn(1, 37, 2).astype(np.float32) * 0.25
         s_ref = ort.InferenceSession(str(lift_src), providers=["CPUExecutionProvider"])
         s_f16 = ort.InferenceSession(str(lift_dst), providers=["CPUExecutionProvider"])
