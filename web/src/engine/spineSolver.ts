@@ -44,6 +44,14 @@ export const NEUTRAL_SAGITTAL_OFFSET_M = [
 const RIB_WIDTH = [0.1, 0.116, 0.13, 0.14, 0.148, 0.152, 0.15, 0.144, 0.135, 0.122, 0.105, 0.085];
 const RIB_DEPTH = [0.068, 0.082, 0.096, 0.105, 0.112, 0.116, 0.116, 0.112, 0.105, 0.095, 0.082, 0.068];
 
+// Panjabi physiological axial rotation weights (heaviest at C1-C2 atlantoaxial & mid-thoracic)
+const AXIAL_TWIST_WEIGHTS = [
+  0.0,
+  1.0, 1.0, 1.0, 1.0, 1.0,
+  2.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0, 6.0, 6.0, 5.0, 4.0, 3.0,
+  3.0, 4.0, 5.0, 6.0, 6.0, 12.0, 25.0,
+];
+
 const LIMB_SPECS: Array<[string, string, string, number]> = [
   ["left_humerus", "left_shoulder", "left_elbow", 0.015],
   ["right_humerus", "right_shoulder", "right_elbow", 0.015],
@@ -117,7 +125,7 @@ function alignToCameraSpace(
   joints2d: Record<string, Vec2>,
   confs: Record<string, number>,
   intr: CameraIntrinsics
-): Record<string, Vec3> {
+): { aligned: Record<string, Vec3>; shift: Vec3 } {
   const priority: Record<string, number> = {
     left_shoulder: 2.5,
     right_shoulder: 2.5,
@@ -189,36 +197,150 @@ function alignToCameraSpace(
   for (const [k, p] of Object.entries(joints3d)) {
     out[k] = add(p, t);
   }
-  return out;
+  return { aligned: out, shift: t };
 }
 
-/** Catmull-Rom C1/C2 smooth spline evaluation along normalized parameter t in [0, 1]. */
-function evalPolylineSpline(ts: number[], pts: Vec3[], tQuery: number): Vec3 {
-  const n = ts.length;
-  if (tQuery <= ts[0]) return [...pts[0]];
-  if (tQuery >= ts[n - 1]) return [...pts[n - 1]];
-  let i = 0;
-  while (i < n - 2 && tQuery > ts[i + 1]) i++;
-  const segT = (tQuery - ts[i]) / Math.max(ts[i + 1] - ts[i], 1e-6);
-
-  const p0 = pts[Math.max(0, i - 1)];
-  const p1 = pts[i];
-  const p2 = pts[i + 1];
-  const p3 = pts[Math.min(n - 1, i + 2)];
-
-  const s = segT;
-  const s2 = s * s;
-  const s3 = s2 * s;
-  const out: Vec3 = [0, 0, 0];
-  for (let a = 0; a < 3; a++) {
-    out[a] =
-      0.5 *
-      (2 * p1[a] +
-        (-p0[a] + p2[a]) * s +
-        (2 * p0[a] - 5 * p1[a] + 4 * p2[a] - p3[a]) * s2 +
-        (-p0[a] + 3 * p1[a] - 3 * p2[a] + p3[a]) * s3);
+/** True C² Natural Cubic Spline matching scipy.interpolate.CubicSpline(bc_type='natural'). */
+function fitNaturalCubicSpline1D(xs: number[], ys: number[]): (x: number) => number {
+  const n = xs.length;
+  if (n < 2) return () => ys[0] ?? 0;
+  if (n === 2) {
+    const slope = (ys[1] - ys[0]) / Math.max(xs[1] - xs[0], 1e-6);
+    return (x: number) => ys[0] + slope * (x - xs[0]);
   }
-  return out;
+  const h: number[] = [];
+  for (let i = 0; i < n - 1; i++) h.push(Math.max(xs[i + 1] - xs[i], 1e-6));
+
+  const alpha = new Array<number>(n).fill(0);
+  for (let i = 1; i < n - 1; i++) {
+    alpha[i] = (3 / h[i]) * (ys[i + 1] - ys[i]) - (3 / h[i - 1]) * (ys[i] - ys[i - 1]);
+  }
+
+  const l = new Array<number>(n).fill(1);
+  const mu = new Array<number>(n).fill(0);
+  const z = new Array<number>(n).fill(0);
+  for (let i = 1; i < n - 1; i++) {
+    l[i] = 2 * (xs[i + 1] - xs[i - 1]) - h[i - 1] * mu[i - 1];
+    mu[i] = h[i] / l[i];
+    z[i] = (alpha[i] - h[i - 1] * z[i - 1]) / l[i];
+  }
+
+  const c = new Array<number>(n).fill(0);
+  const b = new Array<number>(n - 1).fill(0);
+  const d = new Array<number>(n - 1).fill(0);
+  for (let j = n - 2; j >= 0; j--) {
+    c[j] = z[j] - mu[j] * c[j + 1];
+    b[j] = (ys[j + 1] - ys[j]) / h[j] - (h[j] * (c[j + 1] + 2 * c[j])) / 3;
+    d[j] = (c[j + 1] - c[j]) / (3 * h[j]);
+  }
+
+  return (x: number) => {
+    const xClamped = Math.min(Math.max(x, xs[0]), xs[n - 1]);
+    let i = 0;
+    while (i < n - 2 && xClamped > xs[i + 1]) i++;
+    const dx = xClamped - xs[i];
+    return ys[i] + b[i] * dx + c[i] * dx * dx + d[i] * dx * dx * dx;
+  };
+}
+
+function evalNaturalCubicSpline3D(ts: number[], pts: Vec3[], queryTs: number[]): Vec3[] {
+  const sx = fitNaturalCubicSpline1D(ts, pts.map((p) => p[0]));
+  const sy = fitNaturalCubicSpline1D(ts, pts.map((p) => p[1]));
+  const sz = fitNaturalCubicSpline1D(ts, pts.map((p) => p[2]));
+  return queryTs.map((t) => [sx(t), sy(t), sz(t)]);
+}
+
+function extractExplicitSpine3d(
+  est: RawPoseEstimate,
+  camShift: Vec3,
+  intr: CameraIntrinsics,
+  pS1: Vec3,
+  pC1: Vec3
+): { ts: number[]; pts: Vec3[] } | null {
+  const s3Entries = est.spine3d ? Object.entries(est.spine3d) : [];
+  const s2Entries = est.spine2d ? Object.entries(est.spine2d) : [];
+
+  // 1. Direct metric 3D camera-space spine (e.g. NLF SMPL+head_30: pelv -> bell -> spin -> thor -> neck -> head)
+  //    when no denser explicit 2D spine override (SpinePose) is present
+  if (est.isCameraSpace && s3Entries.length >= 5 && s2Entries.length <= s3Entries.length) {
+    const pts = s3Entries
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([, v]) => [...v] as Vec3)
+      .sort((a, b) => b[1] - a[1]); // inferior (+Y) -> superior (-Y)
+    if (pts[0][1] > pts[pts.length - 1][1] + 0.12) {
+      const clean: Vec3[] = [pts[0]];
+      for (let i = 1; i < pts.length; i++) {
+        if (norm(sub(pts[i], clean[clean.length - 1])) >= 0.035) clean.push(pts[i]);
+      }
+      if (clean.length >= 4) {
+        const cum: number[] = [0];
+        for (let i = 1; i < clean.length; i++) {
+          cum.push(cum[i - 1] + norm(sub(clean[i], clean[i - 1])));
+        }
+        const tot = Math.max(cum[cum.length - 1], 1e-6);
+        return { ts: cum.map((c) => c / tot), pts: clean };
+      }
+    }
+  }
+
+  // 2. Explicit 2D vertebral chain (e.g. SpinePose 9 spine landmarks, or FusionNLF combining NLF depth + SpinePose 2D!)
+  if (s2Entries.length >= 4) {
+    const ordered = s2Entries.sort((a, b) => a[0].localeCompare(b[0]));
+    const nOrd = ordered.length;
+    const rawPts: Vec3[] = ordered.map(([label, uv], idxK) => {
+      const fracRough = idxK / Math.max(nOrd - 1, 1);
+      const zRef = (1 - fracRough) * pS1[2] + fracRough * pC1[2];
+      let zInterp = zRef;
+      if (est.spine3d?.[label] && est.isCameraSpace) {
+        const zRaw = est.spine3d[label][2];
+        if (Math.abs(zRaw - zRef) < 0.3) zInterp = zRaw;
+      }
+      const x = ((uv[0] - intr.cx) * zInterp) / intr.fx;
+      const y = ((uv[1] - intr.cy) * zInterp) / intr.fy;
+      return [x, y, zInterp];
+    });
+
+    rawPts.sort((a, b) => b[1] - a[1]);
+    const clean: Vec3[] = [rawPts[0]];
+    for (let i = 1; i < rawPts.length; i++) {
+      if (norm(sub(rawPts[i], clean[clean.length - 1])) >= 0.035) clean.push(rawPts[i]);
+    }
+    if (clean[clean.length - 1][1] - pC1[1] > 0.04) clean.push(pC1);
+    if (pS1[1] - clean[0][1] > 0.08) clean.unshift(pS1);
+
+    if (clean.length >= 4) {
+      const cum: number[] = [0];
+      for (let i = 1; i < clean.length; i++) {
+        cum.push(cum[i - 1] + norm(sub(clean[i], clean[i - 1])));
+      }
+      const tot = cum[cum.length - 1];
+      if (tot > 0.15) return { ts: cum.map((c) => c / tot), pts: clean };
+    }
+  }
+
+  // 3. Fallback 3D explicit spine
+  if (s3Entries.length >= 4) {
+    const pts = s3Entries
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([, v]) => (est.isCameraSpace ? ([...v] as Vec3) : add(v, camShift)))
+      .sort((a, b) => b[1] - a[1]);
+    if (pts[0][1] > pts[pts.length - 1][1] + 0.12) {
+      const clean: Vec3[] = [pts[0]];
+      for (let i = 1; i < pts.length; i++) {
+        if (norm(sub(pts[i], clean[clean.length - 1])) >= 0.035) clean.push(pts[i]);
+      }
+      if (clean.length >= 4) {
+        const cum: number[] = [0];
+        for (let i = 1; i < clean.length; i++) {
+          cum.push(cum[i - 1] + norm(sub(clean[i], clean[i - 1])));
+        }
+        const tot = Math.max(cum[cum.length - 1], 1e-6);
+        return { ts: cum.map((c) => c / tot), pts: clean };
+      }
+    }
+  }
+
+  return null;
 }
 
 function makeLimbBone(name: string, p0: Vec3, p1: Vec3, rad: number, region: BoneRegion, conf: number): BonePose {
@@ -268,9 +390,15 @@ export class SpineSplineSolver {
 
     const hs = this.heightScale;
     const confs = est.confidences;
-    const j3 = est.isCameraSpace
-      ? est.joints3d
-      : alignToCameraSpace(est.joints3d, est.joints2d, confs, intr);
+    let j3: Record<string, Vec3>;
+    let camShift: Vec3 = [0, 0, 0];
+    if (est.isCameraSpace) {
+      j3 = est.joints3d;
+    } else {
+      const res = alignToCameraSpace(est.joints3d, est.joints2d, confs, intr);
+      j3 = res.aligned;
+      camShift = res.shift;
+    }
 
     const ls = j3.left_shoulder;
     const rs = j3.right_shoulder;
@@ -368,18 +496,51 @@ export class SpineSplineSolver {
       }
     }
 
+    // Direct optical-mocap anatomical markers when supplied (e.g. NLF bml_movi_87)
+    const mk = est.anatomicalMarkers3d ?? {};
+    if (mk.clavicle && mk.sternum && mk.backneck && mk.upperback) {
+      const antChest = mid(mk.clavicle, mk.sternum);
+      const postBack = mid(mk.backneck, mk.upperback);
+      const directFwd = sub(antChest, postBack);
+      if (norm(directFwd) > 0.06) {
+        thoraxFwd = unit(directFwd, thoraxFwd);
+      }
+    }
+
     thoraxFwd = unit(sub(thoraxFwd, scale(trunkUp, dot(thoraxFwd, trunkUp))), thoraxFwd);
     shoulderRight = unit(cross(thoraxFwd, trunkUp), shoulderRight);
 
     let headFwd = headFwdObs ?? thoraxFwd;
-    if (dot(headFwd, thoraxFwd) < -0.35 && frontalRatio < 0.5) headFwd = thoraxFwd;
+    if (mk.lfronthead && mk.rfronthead && mk.lbackhead && mk.rbackhead) {
+      const hfMk = sub(mid(mk.lfronthead, mk.rfronthead), mid(mk.lbackhead, mk.rbackhead));
+      if (norm(hfMk) > 0.05) headFwd = unit(hfMk, headFwd);
+    } else if (dot(headFwd, thoraxFwd) < -0.35 && frontalRatio < 0.5) {
+      headFwd = thoraxFwd;
+    }
 
-    const pelvisUp = trunkUp;
+    // True clinical pelvic orientation from ASIS & PSIS optical markers when available!
+    let pelvisUp = trunkUp;
     let pelvisRight = unit(pelvisRightHint, shoulderRight);
-    let pelvisFwd = unit(cross(pelvisUp, pelvisRight), thoraxFwd);
-    if (dot(pelvisFwd, thoraxFwd) < 0) {
-      pelvisFwd = thoraxFwd;
-      pelvisRight = unit(cross(pelvisFwd, pelvisUp), shoulderRight);
+    let pelvisFwd: Vec3;
+    if (mk.lasis && mk.rasis && mk.lpsis && mk.rpsis) {
+      const midAsis = mid(mk.lasis, mk.rasis);
+      const midPsis = mid(mk.lpsis, mk.rpsis);
+      const pelvisFwdRaw = unit(sub(midAsis, midPsis), thoraxFwd);
+      pelvisRight = unit(sub(mk.rasis, mk.lasis), shoulderRight);
+      const pelvisUpRaw = unit(cross(pelvisRight, pelvisFwdRaw), trunkUp);
+      if (dot(pelvisUpRaw, trunkUp) > 0.3) {
+        pelvisUp = pelvisUpRaw;
+        pelvisFwd = unit(cross(pelvisUp, pelvisRight), pelvisFwdRaw);
+      } else {
+        pelvisFwd = pelvisFwdRaw;
+      }
+      pelvisRight = unit(cross(pelvisFwd, pelvisUp), pelvisRight);
+    } else {
+      pelvisFwd = unit(cross(pelvisUp, pelvisRight), thoraxFwd);
+      if (dot(pelvisFwd, thoraxFwd) < 0) {
+        pelvisFwd = thoraxFwd;
+        pelvisRight = unit(cross(pelvisFwd, pelvisUp), shoulderRight);
+      }
     }
 
     const R_pelvis = makeColsMat3(pelvisRight, pelvisUp, pelvisFwd);
@@ -387,19 +548,34 @@ export class SpineSplineSolver {
     const headUp = unit(sub(midEar, midShoulder), trunkUp);
     const R_head = makeColsMat3(unit(cross(headFwd, headUp), headRightHint), headUp, headFwd);
 
-    // 25 spinal vertebral centers via smooth spline with physiological neutral curve
+    // 25 spinal vertebral centers via C² natural cubic spline (real measured spinal knots when available!)
     const pS1 = sub(midHip, scale(pelvisFwd, 0.035 * hs));
     const pC7 = add(sub(midShoulder, scale(thoraxFwd, 0.03 * hs)), scale(trunkUp, 0.025 * hs));
     const pC1 = sub(sub(midEar, scale(headUp, 0.035 * hs)), scale(headFwd, 0.015 * hs));
 
-    const pL3 = add(add(pS1, scale(sub(pC7, pS1), 0.22)), scale(pelvisFwd, 0.022 * hs));
-    const pT6 = sub(add(pS1, scale(sub(pC7, pS1), 0.62)), scale(thoraxFwd, 0.04 * hs));
-    const tKnots = [0.0, 0.184, 0.597, 0.802, 1.0];
-    const pKnots = [pS1, pL3, pT6, pC7, pC1];
+    const explicitSpine = extractExplicitSpine3d(est, camShift, intr, pS1, pC1);
+    let vertCenters: Vec3[];
+    if (explicitSpine) {
+      vertCenters = evalNaturalCubicSpline3D(explicitSpine.ts, explicitSpine.pts, VERTEBRA_ARC_FRACTIONS);
+    } else {
+      const pL3 = add(add(pS1, scale(sub(pC7, pS1), 0.22)), scale(pelvisFwd, 0.024 * hs * 0.85));
+      const pT6 = sub(add(pS1, scale(sub(pC7, pS1), 0.62)), scale(thoraxFwd, 0.044 * hs * 0.85));
+      vertCenters = evalNaturalCubicSpline3D(
+        [0.0, 0.184, 0.597, 0.802, 1.0],
+        [pS1, pL3, pT6, pC7, pC1],
+        VERTEBRA_ARC_FRACTIONS
+      );
+    }
 
-    const vertCenters = VERTEBRA_ARC_FRACTIONS.map((f) => evalPolylineSpline(tKnots, pKnots, f));
     const vertebrae: BonePose[] = [];
     const nV = VERTEBRA_LEVELS.length;
+    const cumTwist: number[] = [];
+    let twAcc = 0;
+    for (const w of AXIAL_TWIST_WEIGHTS) {
+      twAcc += w;
+      cumTwist.push(twAcc);
+    }
+    const twMax = Math.max(twAcc, 1e-6);
     const spineConf = 0.5 * ((confs.left_shoulder ?? 0.7) + (confs.right_shoulder ?? 0.7));
 
     for (let i = 0; i < nV; i++) {
@@ -411,13 +587,14 @@ export class SpineSplineSolver {
             : sub(vertCenters[i + 1], vertCenters[i - 1]);
       const vUp = unit(tang, trunkUp);
       const frac = VERTEBRA_ARC_FRACTIONS[i];
-      const fwdInterp =
-        frac <= 0.78
-          ? unit(add(scale(pelvisFwd, 1 - frac / 0.78), scale(thoraxFwd, frac / 0.78)), thoraxFwd)
-          : unit(
-              add(scale(thoraxFwd, 1 - (frac - 0.78) / 0.22), scale(headFwd, (frac - 0.78) / 0.22)),
-              headFwd
-            );
+      let fwdInterp: Vec3;
+      if (frac <= 0.78) {
+        const a = frac / 0.78;
+        fwdInterp = unit(add(scale(pelvisFwd, 1 - a), scale(thoraxFwd, a)), thoraxFwd);
+      } else {
+        const tw = (cumTwist[i] - cumTwist[18]) / Math.max(twMax - cumTwist[18], 1e-6);
+        fwdInterp = unit(add(scale(thoraxFwd, 1 - tw), scale(headFwd, tw)), headFwd);
+      }
       const vFwd = unit(sub(fwdInterp, scale(vUp, dot(fwdInterp, vUp))), thoraxFwd);
       const vRight = unit(cross(vFwd, vUp), shoulderRight);
       const segLen =
@@ -435,14 +612,30 @@ export class SpineSplineSolver {
       });
     }
 
-    // 24 anatomical rib arcs anchored to T12..T1 (indices 6..17)
+    // 24 anatomical rib arcs anchored to T12..T1 (indices 6..17), matched to sternum AP depth when available!
+    const t1Pos = vertebrae[17].pos;
+    const t10Pos = vertebrae[8].pos;
+    let sternumTop: Vec3;
+    let sternumBot: Vec3;
+    let apScale = hs;
+    if (mk.clavicle && mk.sternum) {
+      sternumTop = [...mk.clavicle];
+      sternumBot = [...mk.sternum];
+      const t5Pos = vertebrae[13].pos;
+      const measuredAp = dot(sub(mid(sternumTop, sternumBot), t5Pos), thoraxFwd);
+      apScale = Math.min(Math.max(measuredAp / 0.145, 0.72), 1.35);
+    } else {
+      sternumTop = sub(add(t1Pos, scale(thoraxFwd, 0.125 * hs)), scale(trunkUp, 0.03 * hs));
+      sternumBot = add(add(t10Pos, scale(thoraxFwd, 0.145 * hs)), scale(trunkUp, 0.03 * hs));
+    }
+
     const ribCurves3d: Vec3[][] = [];
     const chestScale = Math.min(Math.max(shoulderWidth / 0.39, 0.75), 1.3);
     for (let idx = 6; idx <= 17; idx++) {
       const ribIdx = idx - 6; // 0=T12 .. 11=T1
       const v = vertebrae[idx];
       const rx = RIB_WIDTH[ribIdx] * chestScale;
-      const rz = RIB_DEPTH[ribIdx] * chestScale;
+      const rz = RIB_DEPTH[ribIdx] * apScale;
       const maxTh = Math.PI * (ribIdx === 0 ? 0.55 : ribIdx === 1 ? 0.68 : 0.96);
       const vR: Vec3 = [v.rot[0][0], v.rot[1][0], v.rot[2][0]];
       const vU: Vec3 = [v.rot[0][1], v.rot[1][1], v.rot[2][1]];
@@ -460,11 +653,6 @@ export class SpineSplineSolver {
         ribCurves3d.push(pts);
       }
     }
-
-    const t1Pos = vertebrae[17].pos;
-    const t10Pos = vertebrae[8].pos;
-    const sternumTop = sub(add(t1Pos, scale(thoraxFwd, 0.125 * hs)), scale(trunkUp, 0.03 * hs));
-    const sternumBot = add(add(t10Pos, scale(thoraxFwd, 0.145 * hs)), scale(trunkUp, 0.03 * hs));
 
     const bones: Record<string, BonePose> = {
       sternum: makeLimbBone("sternum", sternumTop, sternumBot, 0.018 * hs, "ribcage", spineConf),
@@ -509,17 +697,23 @@ export class SpineSplineSolver {
     };
 
     const hw = hipWidth * 0.62;
-    const pelvisRing3d: Vec3[] = [
-      pS1,
-      sub(add(add(midHip, scale(pelvisRight, hw * 0.82)), scale(pelvisUp, 0.065 * hs)), scale(pelvisFwd, 0.03 * hs)),
-      add(add(add(midHip, scale(pelvisRight, hw * 1.05)), scale(pelvisUp, 0.035 * hs)), scale(pelvisFwd, 0.055 * hs)),
-      add(sub(add(midHip, scale(pelvisRight, hw * 0.55)), scale(pelvisUp, 0.055 * hs)), scale(pelvisFwd, 0.055 * hs)),
-      add(sub(midHip, scale(pelvisUp, 0.065 * hs)), scale(pelvisFwd, 0.065 * hs)),
-      add(sub(sub(midHip, scale(pelvisRight, hw * 0.55)), scale(pelvisUp, 0.055 * hs)), scale(pelvisFwd, 0.055 * hs)),
-      add(add(sub(midHip, scale(pelvisRight, hw * 1.05)), scale(pelvisUp, 0.035 * hs)), scale(pelvisFwd, 0.055 * hs)),
-      sub(add(sub(midHip, scale(pelvisRight, hw * 0.82)), scale(pelvisUp, 0.065 * hs)), scale(pelvisFwd, 0.03 * hs)),
-      pS1,
-    ];
+    let pelvisRing3d: Vec3[];
+    if (mk.lasis && mk.rasis && mk.lpsis && mk.rpsis) {
+      const symph = sub(mid(mk.lasis, mk.rasis), scale(pelvisUp, 0.085 * hs));
+      pelvisRing3d = [pS1, mk.rpsis, mk.rasis, symph, mk.lasis, mk.lpsis, pS1];
+    } else {
+      pelvisRing3d = [
+        pS1,
+        sub(add(add(midHip, scale(pelvisRight, hw * 0.82)), scale(pelvisUp, 0.065 * hs)), scale(pelvisFwd, 0.03 * hs)),
+        add(add(add(midHip, scale(pelvisRight, hw * 1.05)), scale(pelvisUp, 0.035 * hs)), scale(pelvisFwd, 0.055 * hs)),
+        add(sub(add(midHip, scale(pelvisRight, hw * 0.55)), scale(pelvisUp, 0.055 * hs)), scale(pelvisFwd, 0.055 * hs)),
+        add(sub(midHip, scale(pelvisUp, 0.065 * hs)), scale(pelvisFwd, 0.065 * hs)),
+        add(sub(sub(midHip, scale(pelvisRight, hw * 0.55)), scale(pelvisUp, 0.055 * hs)), scale(pelvisFwd, 0.055 * hs)),
+        add(add(sub(midHip, scale(pelvisRight, hw * 1.05)), scale(pelvisUp, 0.035 * hs)), scale(pelvisFwd, 0.055 * hs)),
+        sub(add(sub(midHip, scale(pelvisRight, hw * 0.82)), scale(pelvisUp, 0.065 * hs)), scale(pelvisFwd, 0.03 * hs)),
+        pS1,
+      ];
+    }
 
     for (const [bName, j0, j1, rad] of LIMB_SPECS) {
       if (j3[j0] && j3[j1] && Math.min(confs[j0] ?? 0.5, confs[j1] ?? 0.5) >= 0.25) {

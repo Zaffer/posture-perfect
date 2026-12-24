@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.18",
+    "onnxruntime-web": "^1.31.1",
     "three": "^0.170.0"
   },
   "devDependencies": {

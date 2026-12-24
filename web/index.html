@@ -157,6 +157,7 @@
                 <button class="seg-btn" data-mode="split" role="tab">Split</button>
               </div>
               <div class="action-pills">
+                <button class="pill-action hidden" id="btn-analyze-now" title="Run clinical inference on current frame (Space)">Analyze</button>
                 <button class="pill-toggle" id="btn-ghost" title="Show ideal neutral spine target">Target</button>
                 <button class="pill-toggle" id="btn-heat" title="Color vertebrae by posture deviation">Heat</button>
                 <button class="pill-action" id="btn-snapshot" title="Save annotated posture report snapshot">Snapshot</button>
@@ -198,14 +199,29 @@
               </div>
             </label>
             <label class="field">
-              <span>Precision Model</span>
+              <span>Clinical Pose Engine</span>
               <select id="select-model">
-                <option value="full" selected>Clinical Balanced (Full · 9 MB · 30–60 FPS)</option>
-                <option value="heavy">High Precision (Heavy · 30 MB · Best Depth)</option>
-                <option value="lite">Ultra-Fast Mobile (Lite · 5 MB)</option>
+                <option value="fusion_nlf">FusionNLF (NLF-L 117-Marker + SpinePose-L · Maximum Clinical)</option>
+                <option value="nlf" selected>NLF-L Clinical (87 Optical-Mocap Markers · WebGPU FP16)</option>
+                <option value="spinepose">DFKI SpinePose-L 2.1 (9 Explicit Vertebrae + 3D Lifter)</option>
+                <option value="mediapipe_heavy">MediaPipe 3D Heavy (Instant Fallback · 30 MB)</option>
+                <option value="mediapipe_full">MediaPipe 3D Full (Instant Fallback · 9 MB)</option>
+                <option value="mediapipe_lite">MediaPipe 3D Lite (Ultra-Fast Fallback · 5 MB)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Inference Cadence (Optimization)</span>
+              <select id="select-cadence">
+                <option value="0" selected>Max Speed (Full GPU rate)</option>
+                <option value="10">10 Hz (Balanced WebGPU)</option>
+                <option value="5">5 Hz (Smooth Clinical / Laptop)</option>
+                <option value="2">2 Hz (Cool Mobile / Full NLF-L)</option>
+                <option value="1">1 Hz (High-Precision Standing Check)</option>
+                <option value="-1">Manual Capture (Tap Analyze / Space)</option>
               </select>
             </label>
           </div>
+          <p class="model-status-note" id="start-model-status">Checking local clinical ONNX models...</p>
           <button class="primary-btn" id="btn-start-camera">Start Live Posture Camera</button>
           <div class="secondary-row">
             <button class="ghost-btn" id="btn-demo-mode">Interactive 3D Demo</button>
@@ -226,6 +242,9 @@
       <div class="loading-overlay hidden" id="loading-overlay">
         <div class="spinner"></div>
         <div id="loading-text">Initializing WebGPU / WASM Pose Engine...</div>
+        <div class="loading-progress hidden" id="loading-progress">
+          <div class="loading-bar-fill" id="loading-bar-fill"></div>
+        </div>
       </div>
 
       <!-- Clean Settings Sheet / Modal -->
@@ -245,11 +264,33 @@
               <input id="settings-height" type="number" min="120" max="220" value="175" />
             </label>
             <label class="setting-row">
-              <span>Model Precision</span>
+              <span>Clinical Pose Engine</span>
               <select id="settings-model">
-                <option value="full">Clinical Balanced (Full)</option>
-                <option value="heavy">High Precision (Heavy)</option>
-                <option value="lite">Ultra-Fast (Lite)</option>
+                <option value="fusion_nlf">FusionNLF (NLF-L + SpinePose-L)</option>
+                <option value="nlf">NLF-L Clinical (117 Markers)</option>
+                <option value="spinepose">DFKI SpinePose-L 2.1 (37 kpts)</option>
+                <option value="mediapipe_heavy">MediaPipe Heavy (Fallback)</option>
+                <option value="mediapipe_full">MediaPipe Full (Fallback)</option>
+                <option value="mediapipe_lite">MediaPipe Lite (Fallback)</option>
+              </select>
+            </label>
+            <label class="setting-row">
+              <span>Inference Cadence</span>
+              <select id="settings-cadence">
+                <option value="0">Max Speed</option>
+                <option value="10">10 Hz</option>
+                <option value="5">5 Hz</option>
+                <option value="2">2 Hz</option>
+                <option value="1">1 Hz</option>
+                <option value="-1">Manual Capture</option>
+              </select>
+            </label>
+            <label class="setting-row">
+              <span>ONNX Accelerator</span>
+              <select id="settings-ort-backend">
+                <option value="auto" selected>Auto (WebGPU → WASM)</option>
+                <option value="webgpu">WebGPU Only</option>
+                <option value="wasm">WASM SIMD Only</option>
               </select>
             </label>
             <label class="setting-row">
@@ -276,6 +317,23 @@
               <span>Show Vertebra Labels (C1–S1)</span>
               <input id="chk-labels" type="checkbox" checked />
             </label>
+            <div class="model-pack-box">
+              <div class="model-pack-head">
+                <span>Clinical ONNX Model Pack (OPFS Cache)</span>
+                <span class="badge-mono" id="opfs-status">Checking...</span>
+              </div>
+              <label class="setting-row">
+                <span>Model Base URL</span>
+                <input id="settings-model-url" type="text" placeholder="./models/" />
+              </label>
+              <div class="model-pack-actions">
+                <label class="ghost-btn file-btn">
+                  Import Local .onnx File(s)
+                  <input id="input-onnx-files" type="file" accept=".onnx" multiple hidden />
+                </label>
+                <button class="ghost-btn" id="btn-clear-models" type="button">Clear Cache</button>
+              </div>
+            </div>
             <div class="sheet-footer">
               <button class="install-btn hidden" id="btn-install-settings">Install App on This Device</button>
               <button class="ghost-btn" id="btn-switch-source">Return to Start / Load Clip</button>

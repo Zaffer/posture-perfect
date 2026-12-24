@@ -29,7 +29,10 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
-  // Cache-first for MediaPipe WASM and float16 .task model binaries so subsequent launches are instant
+  // Let OPFS modelStore manage large .onnx binary streaming & persistent caching directly
+  if (url.pathname.endsWith(".onnx")) return;
+
+  // Cache-first for MediaPipe & ONNX Runtime Web WASM / model binaries so subsequent launches are instant
   if (
     url.hostname.includes("storage.googleapis.com") ||
     url.hostname.includes("cdn.jsdelivr.net")

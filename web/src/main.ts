@@ -1,14 +1,28 @@
 import "./style.css";
 import { detectHardwareCapabilities, type HardwareCapabilities } from "./engine/capabilities";
-import { OneEuroPoseFilter } from "./engine/oneEuro";
 import {
-  BrowserPoseEngine,
-  generateSyntheticDemoEstimate,
-  type ModelVariant,
-} from "./engine/poseEngine";
+  ClinicalPoseOrchestrator,
+  isOnnxEngine,
+  type ClinicalEngineId,
+} from "./engine/clinicalOrchestrator";
+import {
+  clearCachedModels,
+  getCachedModelSizes,
+  getModelBaseUrl,
+  importLocalModelFile,
+  setModelBaseUrl,
+} from "./engine/modelStore";
+import { OneEuroPoseFilter } from "./engine/oneEuro";
+import type { OrtBackendPref } from "./engine/ortRuntime";
+import { generateSyntheticDemoEstimate } from "./engine/poseEngine";
 import { computePostureMetrics } from "./engine/postureMetrics";
 import { SpineSplineSolver } from "./engine/spineSolver";
-import { makePortraitAwareIntrinsics, type PostureMetrics } from "./engine/types";
+import {
+  makePortraitAwareIntrinsics,
+  type CameraIntrinsics,
+  type PostureMetrics,
+  type PostureSkeleton3D,
+} from "./engine/types";
 import { exportClinicalSnapshotPNG, renderAROverlay } from "./render/arCanvas";
 import { ClinicalThreeViewer } from "./render/threeViewer";
 
@@ -32,15 +46,20 @@ const threeContainer = document.getElementById("three-container") as HTMLElement
 const startOverlay = document.getElementById("start-overlay") as HTMLElement;
 const loadingOverlay = document.getElementById("loading-overlay") as HTMLElement;
 const loadingText = document.getElementById("loading-text") as HTMLElement;
+const loadingProgress = document.getElementById("loading-progress") as HTMLElement;
+const loadingBarFill = document.getElementById("loading-bar-fill") as HTMLElement;
 const settingsSheet = document.getElementById("settings-sheet") as HTMLElement;
 const framingGuide = document.getElementById("framing-guide") as HTMLElement;
 const framingText = document.getElementById("framing-text") as HTMLElement;
+const btnAnalyzeNow = document.getElementById("btn-analyze-now") as HTMLButtonElement;
 
-// Offscreen canvas used to rotate/mirror/portrait-crop incoming frames cleanly before inference
+// Offscreen canvases: prepCanvas holds the current 60 FPS video frame; inferCanvas snapshots it for async GPU inference
 const prepCanvas = document.createElement("canvas");
 const prepCtx = prepCanvas.getContext("2d", { willReadFrequently: false })!;
+const inferCanvas = document.createElement("canvas");
+const inferCtx = inferCanvas.getContext("2d", { willReadFrequently: false })!;
 
-const engine = new BrowserPoseEngine();
+const orchestrator = new ClinicalPoseOrchestrator();
 const poseFilter = new OneEuroPoseFilter();
 const solver = new SpineSplineSolver(175);
 const threeViewer = new ClinicalThreeViewer(threeContainer);
@@ -52,14 +71,24 @@ let facingMode: "user" | "environment" = "user";
 let rotateDeg = 0;
 let mirrorVideo = true;
 let portraitFill = true;
-let activeModel: ModelVariant = "full";
+let activeEngine: ClinicalEngineId = "nlf";
+let targetHz = 0; // 0 = Max Speed, >0 = throttled Hz, -1 = Manual Capture
+let ortBackendPref: OrtBackendPref = "auto";
 let activeStream: MediaStream | null = null;
 let activeVideoUrl: string | null = null;
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 let demoStartMs = performance.now();
+
+// Decoupled async inference state (keeps camera & AR/3D rendering at full 60 FPS!)
+let inferenceBusy = false;
+let inferenceEpoch = 0;
+let lastInferenceStartMs = 0;
+let manualCapturePending = false;
+let lastSkeleton: PostureSkeleton3D | null = null;
 let lastMetrics: PostureMetrics | null = null;
-let fpsEma = 30;
-let lastFramePerf = performance.now();
+let inferMsEma = 0;
+let inferHzEma = 0;
+let lastInferDoneMs = 0;
 
 const renderOpts = {
   showRibs: true,
@@ -70,29 +99,103 @@ const renderOpts = {
   heatmap: false,
 };
 
-// Initialize hardware capabilities badge on load
+// Initialize hardware capability badge & probe local/OPFS clinical ONNX models
 detectHardwareCapabilities().then((caps) => {
   hwCaps = caps;
   document.getElementById("hw-capability")!.textContent = caps.summary;
   document.getElementById("settings-hw")!.textContent = caps.summary;
-  document.getElementById("rail-hw")!.textContent = caps.webgpu
-    ? "WebGPU"
-    : caps.webgl2
-      ? "WebGL2"
-      : "WASM";
-  document.getElementById("val-backend")!.textContent = caps.webgpu
-    ? "WebGPU"
-    : caps.webgl2
-      ? "WebGL2"
-      : "WASM";
+  const shortHw = caps.webgpu ? "WebGPU" : caps.webgl2 ? "WebGL2" : "WASM";
+  document.getElementById("rail-hw")!.textContent = shortHw;
+  document.getElementById("val-backend")!.textContent = shortHw;
 });
 
-function setLoading(show: boolean, msg = "Loading model..."): void {
+async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<void> {
+  const opfsEl = document.getElementById("opfs-status")!;
+  const startStatusEl = document.getElementById("start-model-status")!;
+  const urlInput = document.getElementById("settings-model-url") as HTMLInputElement;
+  urlInput.value = getModelBaseUrl();
+
+  const sizes = await getCachedModelSizes();
+  let nlfAvail = sizes.nlf !== null;
+  let spAvail = sizes.spinepose !== null;
+
+  // Probe configured base URL (e.g. ./models/) via lightweight HEAD if not yet in OPFS
+  const baseUrl = getModelBaseUrl();
+  if (!nlfAvail) {
+    try {
+      const r = await fetch(`${baseUrl}nlf_l_clinical_117_fp16.onnx`, { method: "HEAD" });
+      if (r.ok && !(r.headers.get("content-type") ?? "").includes("text/html")) nlfAvail = true;
+    } catch {
+      // Not hosted locally
+    }
+  }
+  if (!spAvail) {
+    try {
+      const r = await fetch(`${baseUrl}spinepose_l_fp16.onnx`, { method: "HEAD" });
+      if (r.ok && !(r.headers.get("content-type") ?? "").includes("text/html")) spAvail = true;
+    } catch {
+      // Not hosted locally
+    }
+  }
+
+  const cachedParts: string[] = [];
+  if (sizes.nlf) cachedParts.push(`NLF ${(sizes.nlf / 1e6).toFixed(0)}MB`);
+  if (sizes.spinepose) cachedParts.push(`SP ${(sizes.spinepose / 1e6).toFixed(0)}MB`);
+  opfsEl.textContent = cachedParts.length ? `Cached: ${cachedParts.join(" · ")}` : "Empty";
+
+  if (nlfAvail && spAvail) {
+    startStatusEl.textContent =
+      "SOTA Clinical ONNX ready: NLF-L (117 markers) + DFKI SpinePose-L (9 vertebrae).";
+    startStatusEl.classList.remove("warn");
+    if (autoSelectOnFirstLoad) {
+      setEngineSelectValue("fusion_nlf");
+    }
+  } else if (nlfAvail) {
+    startStatusEl.textContent = "SOTA Clinical ONNX ready: NLF-L (117 optical-mocap markers).";
+    startStatusEl.classList.remove("warn");
+    if (autoSelectOnFirstLoad) {
+      setEngineSelectValue("nlf");
+    }
+  } else if (spAvail) {
+    startStatusEl.textContent = "DFKI SpinePose-L ONNX ready (37 SpineTrack + 9 vertebrae).";
+    startStatusEl.classList.remove("warn");
+    if (autoSelectOnFirstLoad) {
+      setEngineSelectValue("spinepose");
+    }
+  } else {
+    startStatusEl.textContent =
+      "ONNX packs not yet cached on this host. Import .onnx files once in Settings (⚙) or run locally, or use MediaPipe fallback.";
+    startStatusEl.classList.add("warn");
+    if (autoSelectOnFirstLoad) {
+      setEngineSelectValue("mediapipe_heavy");
+    }
+  }
+}
+
+function setEngineSelectValue(id: ClinicalEngineId): void {
+  activeEngine = id;
+  (document.getElementById("select-model") as HTMLSelectElement).value = id;
+  (document.getElementById("settings-model") as HTMLSelectElement).value = id;
+}
+
+void refreshModelPackStatus(true);
+
+function setLoading(show: boolean, msg = "Loading model...", pct?: number): void {
   loadingText.textContent = msg;
   loadingOverlay.classList.toggle("hidden", !show);
+  if (show && pct !== undefined) {
+    loadingProgress.classList.remove("hidden");
+    loadingBarFill.style.width = `${Math.min(Math.max(pct, 0), 100)}%`;
+  } else {
+    loadingProgress.classList.add("hidden");
+  }
 }
 
 function stopCurrentSource(): void {
+  inferenceEpoch++;
+  inferenceBusy = false;
+  lastSkeleton = null;
+  lastMetrics = null;
   if (activeStream) {
     activeStream.getTracks().forEach((t) => t.stop());
     activeStream = null;
@@ -106,41 +209,62 @@ function stopCurrentSource(): void {
   videoEl.removeAttribute("src");
   sourceMode = "idle";
   poseFilter.reset();
+  orchestrator.resetTracking();
 }
 
-async function ensureModelLoaded(variant: ModelVariant): Promise<void> {
-  setLoading(true, `Loading ${variant} 3D pose model (${hwCaps?.preferredDelegate ?? "GPU"})...`);
+async function ensureEngineLoaded(engineId: ClinicalEngineId): Promise<boolean> {
+  inferenceEpoch++;
+  inferenceBusy = false;
+  lastSkeleton = null;
+  poseFilter.reset();
+  setLoading(true, `Initializing ${engineId}...`, 2);
   try {
-    await engine.init(variant, hwCaps?.preferredDelegate ?? "GPU");
-    activeModel = variant;
-    const label =
-      engine.activeDelegate === "GPU"
-        ? hwCaps?.webgpu
-          ? "WebGPU/GPU"
-          : "WebGL2 GPU"
-        : "WASM SIMD";
-    document.getElementById("val-backend")!.textContent = label;
-    document.getElementById("rail-hw")!.textContent = label;
+    await orchestrator.init(engineId, {
+      mpDelegate: hwCaps?.preferredDelegate ?? "GPU",
+      ortPref: ortBackendPref,
+      onProgress: (msg, pct) => setLoading(true, msg, pct),
+    });
+    setEngineSelectValue(engineId);
+    document.getElementById("val-backend")!.textContent = orchestrator.activeBackendLabel;
+    document.getElementById("rail-hw")!.textContent = orchestrator.activeBackendLabel;
+    void refreshModelPackStatus(false);
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    alert(`Could not load "${engineId}":\n\n${msg}`);
+    if (isOnnxEngine(engineId)) {
+      settingsSheet.classList.remove("hidden");
+    }
+    return false;
   } finally {
     setLoading(false);
   }
+}
+
+function setCadenceHz(hz: number): void {
+  targetHz = hz;
+  (document.getElementById("select-cadence") as HTMLSelectElement).value = String(hz);
+  (document.getElementById("settings-cadence") as HTMLSelectElement).value = String(hz);
+  btnAnalyzeNow.classList.toggle("hidden", hz !== -1);
+  if (hz === -1) manualCapturePending = true;
 }
 
 async function startCamera(): Promise<void> {
   stopCurrentSource();
   const hCm = Number((document.getElementById("input-height") as HTMLInputElement).value) || 175;
   solver.setHeightCm(hCm);
+  orchestrator.setHeightCm(hCm);
   (document.getElementById("settings-height") as HTMLInputElement).value = String(hCm);
 
-  const selectedModel = (document.getElementById("select-model") as HTMLSelectElement)
-    .value as ModelVariant;
-  (document.getElementById("settings-model") as HTMLSelectElement).value = selectedModel;
+  const selectedEngine = (document.getElementById("select-model") as HTMLSelectElement)
+    .value as ClinicalEngineId;
+  const selectedCadence = Number(
+    (document.getElementById("select-cadence") as HTMLSelectElement).value
+  );
+  setCadenceHz(Number.isFinite(selectedCadence) ? selectedCadence : 0);
 
   try {
-    // Request native sensor resolution (1280x720). On iOS Safari and Android Chrome,
-    // requesting native landscape dimensions lets the OS rotate the stream to 720x1280
-    // automatically in portrait mode; swapping width/height in constraints often causes
-    // mobile camera drivers to fall back to an un-rotated landscape stream.
+    // Request native sensor resolution (1280x720) so mobile OS auto-rotates to 720x1280 in portrait
     const constraints: MediaStreamConstraints = {
       audio: false,
       video: {
@@ -154,12 +278,16 @@ async function startCamera(): Promise<void> {
     videoEl.srcObject = activeStream;
     await videoEl.play();
 
-    // Auto-mirror selfie camera, un-mirror rear camera
     mirrorVideo = facingMode === "user";
     (document.getElementById("chk-mirror") as HTMLInputElement).checked = mirrorVideo;
 
-    await ensureModelLoaded(selectedModel);
+    const ok = await ensureEngineLoaded(selectedEngine);
+    if (!ok) {
+      stopCurrentSource();
+      return;
+    }
     sourceMode = "camera";
+    manualCapturePending = true;
     startOverlay.classList.add("hidden");
   } catch (err) {
     setLoading(false);
@@ -174,8 +302,13 @@ async function startVideoFile(file: File): Promise<void> {
   stopCurrentSource();
   const hCm = Number((document.getElementById("input-height") as HTMLInputElement).value) || 175;
   solver.setHeightCm(hCm);
-  const selectedModel = (document.getElementById("select-model") as HTMLSelectElement)
-    .value as ModelVariant;
+  orchestrator.setHeightCm(hCm);
+  const selectedEngine = (document.getElementById("select-model") as HTMLSelectElement)
+    .value as ClinicalEngineId;
+  const selectedCadence = Number(
+    (document.getElementById("select-cadence") as HTMLSelectElement).value
+  );
+  setCadenceHz(Number.isFinite(selectedCadence) ? selectedCadence : 0);
 
   activeVideoUrl = URL.createObjectURL(file);
   videoEl.src = activeVideoUrl;
@@ -184,8 +317,13 @@ async function startVideoFile(file: File): Promise<void> {
   mirrorVideo = false;
   (document.getElementById("chk-mirror") as HTMLInputElement).checked = false;
 
-  await ensureModelLoaded(selectedModel);
+  const ok = await ensureEngineLoaded(selectedEngine);
+  if (!ok) {
+    stopCurrentSource();
+    return;
+  }
   sourceMode = "video";
+  manualCapturePending = true;
   startOverlay.classList.add("hidden");
 }
 
@@ -217,9 +355,6 @@ function drawPreparedVideoFrame(): { w: number; h: number; sensorLongSide: numbe
   const sensorLongSide = Math.max(vw, vh);
   const swap = rotateDeg === 90 || rotateDeg === 270;
 
-  // On portrait screens (phones or vertical monitors), horizontally trim excess left/right wall
-  // so the camera fills the full-bleed portrait screen edge-to-edge while preserving 100% of
-  // vertical head-to-toe framing. Never crops vertically.
   let sx = 0;
   const sy = 0;
   let sw = vw;
@@ -310,7 +445,13 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
   document.getElementById("val-pelv")!.textContent = `${m.pelvicTiltDeg >= 0 ? "+" : ""}${m.pelvicTiltDeg.toFixed(1)}°`;
   document.getElementById("val-head")!.textContent =
     m.headTiltDeg !== null ? `${m.headTiltDeg >= 0 ? "+" : ""}${m.headTiltDeg.toFixed(1)}°` : "--";
-  document.getElementById("val-fps")!.textContent = `${Math.round(fpsEma)} fps`;
+
+  if (sourceMode === "demo") {
+    document.getElementById("val-fps")!.textContent = "60 fps";
+  } else if (inferMsEma > 0) {
+    const hzTxt = inferHzEma >= 10 ? `${Math.round(inferHzEma)}Hz` : `${inferHzEma.toFixed(1)}Hz`;
+    document.getElementById("val-fps")!.textContent = `${hzTxt} · ${Math.round(inferMsEma)}ms`;
+  }
 
   document.getElementById("cell-cva")!.classList.toggle("warn", m.cvaDeg < 48);
   document.getElementById("cell-sva")!.classList.toggle("warn", Math.abs(m.svaCm) > 5);
@@ -323,6 +464,61 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
     );
 }
 
+/** Non-blocking async clinical inference step decoupled from the 60 FPS video/AR display loop. */
+async function runAsyncInference(intr: CameraIntrinsics, nowMs: number): Promise<void> {
+  const epoch = inferenceEpoch;
+  inferenceBusy = true;
+  lastInferenceStartMs = nowMs;
+
+  // Freeze a clean frame copy for the async ONNX/WebGPU pass
+  if (inferCanvas.width !== prepCanvas.width || inferCanvas.height !== prepCanvas.height) {
+    inferCanvas.width = prepCanvas.width;
+    inferCanvas.height = prepCanvas.height;
+  }
+  inferCtx.drawImage(prepCanvas, 0, 0);
+
+  try {
+    const raw = await orchestrator.estimate(inferCanvas, nowMs, intr);
+    if (epoch !== inferenceEpoch) return; // Source or engine changed mid-flight
+
+    const doneMs = performance.now();
+    if (raw.inferenceMs > 0) {
+      inferMsEma = inferMsEma === 0 ? raw.inferenceMs : inferMsEma * 0.8 + raw.inferenceMs * 0.2;
+    }
+    if (lastInferDoneMs > 0) {
+      const hzInst = 1000 / Math.max(doneMs - lastInferDoneMs, 1);
+      inferHzEma = inferHzEma === 0 ? hzInst : inferHzEma * 0.8 + hzInst * 0.2;
+    }
+    lastInferDoneMs = doneMs;
+
+    const filt = poseFilter.apply(raw, doneMs / 1000);
+    const skel = solver.solve(filt, intr);
+    const metrics = computePostureMetrics(skel);
+    lastSkeleton = skel;
+
+    if (viewMode !== "ar") threeViewer.update(skel, renderOpts);
+    updateClinicalUI(metrics, skel.hipsVisible);
+  } catch (err) {
+    console.error("[PosturePerfect] Inference error:", err);
+  } finally {
+    if (epoch === inferenceEpoch) {
+      inferenceBusy = false;
+    }
+  }
+}
+
+function shouldTriggerInference(nowMs: number): boolean {
+  if (inferenceBusy) return false;
+  if (targetHz === -1) {
+    if (!manualCapturePending) return false;
+    manualCapturePending = false;
+    return true;
+  }
+  if (targetHz === 0) return true;
+  const minIntervalMs = 1000 / targetHz;
+  return nowMs - lastInferenceStartMs >= minIntervalMs;
+}
+
 function tick(nowMs: number): void {
   requestAnimationFrame(tick);
 
@@ -330,10 +526,6 @@ function tick(nowMs: number): void {
     threeViewer.render();
     return;
   }
-
-  const dtFrame = Math.max(nowMs - lastFramePerf, 1);
-  lastFramePerf = nowMs;
-  fpsEma = fpsEma * 0.88 + (1000 / dtFrame) * 0.12;
 
   if (sourceMode === "demo") {
     const w = 720;
@@ -364,14 +556,28 @@ function tick(nowMs: number): void {
         arCanvas.height = h;
       }
       const intr = makePortraitAwareIntrinsics(w, h, 74, sensorLongSide);
-      const raw = engine.estimate(prepCanvas, nowMs, w, h);
-      const filt = poseFilter.apply(raw, nowMs / 1000);
-      const skel = solver.solve(filt, intr);
-      const metrics = computePostureMetrics(skel);
 
-      if (viewMode !== "3d") renderAROverlay(arCtx, w, h, prepCanvas, skel, renderOpts);
-      if (viewMode !== "ar") threeViewer.update(skel, renderOpts);
-      updateClinicalUI(metrics, skel.hipsVisible);
+      // Fire non-blocking clinical inference at the selected cadence
+      if (shouldTriggerInference(nowMs)) {
+        void runAsyncInference(intr, nowMs);
+      }
+
+      // Always render live video + latest solved 3D skeleton at full display refresh rate
+      if (viewMode !== "3d") {
+        const skelToDraw: PostureSkeleton3D =
+          lastSkeleton ?? {
+            valid: false,
+            hipsVisible: false,
+            vertebrae: [],
+            bones: {},
+            ribCurves3d: [],
+            scapulaPolys3d: {},
+            pelvisRing3d: null,
+            joints3d: {},
+            intrinsics: intr,
+          };
+        renderAROverlay(arCtx, w, h, prepCanvas, skelToDraw, renderOpts);
+      }
     }
   }
 
@@ -448,7 +654,6 @@ async function toggleFullscreen(): Promise<void> {
     }
   }
 
-  // Fallback for iOS Safari where Fullscreen API is unavailable
   setMaximized(!appEl.classList.contains("maximized"));
 }
 
@@ -456,13 +661,15 @@ btnFullscreen.addEventListener("click", () => void toggleFullscreen());
 document.addEventListener("fullscreenchange", syncFullscreenUI);
 document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
 
-// Keyboard shortcuts for desktop users
 window.addEventListener("keydown", (ev) => {
   if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
   if (ev.key === "m" || ev.key === "M") {
     setMaximized(!appEl.classList.contains("maximized"));
   } else if (ev.key === "f" || ev.key === "F") {
     void toggleFullscreen();
+  } else if (ev.key === " " && targetHz === -1 && sourceMode !== "idle") {
+    ev.preventDefault();
+    manualCapturePending = true;
   } else if (ev.key === "Escape" && appEl.classList.contains("maximized")) {
     setMaximized(false);
   }
@@ -478,6 +685,10 @@ document.getElementById("btn-demo-mode")!.addEventListener("click", () => startD
   if (f) void startVideoFile(f);
 });
 
+btnAnalyzeNow.addEventListener("click", () => {
+  manualCapturePending = true;
+});
+
 document.getElementById("btn-flip-cam")!.addEventListener("click", () => {
   facingMode = facingMode === "user" ? "environment" : "user";
   if (sourceMode === "camera") void startCamera();
@@ -486,6 +697,7 @@ document.getElementById("btn-flip-cam")!.addEventListener("click", () => {
 document.getElementById("btn-rotate")!.addEventListener("click", () => {
   rotateDeg = (rotateDeg + 90) % 360;
   poseFilter.reset();
+  orchestrator.resetTracking();
 });
 
 document.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
@@ -556,9 +768,10 @@ document.querySelectorAll<HTMLButtonElement>(".layer-chip").forEach((chip) => {
   });
 });
 
-// Settings Sheet
+// Settings Sheet & Clinical Model Pack Controls
 document.getElementById("btn-settings")!.addEventListener("click", () => {
   settingsSheet.classList.remove("hidden");
+  void refreshModelPackStatus(false);
 });
 document.getElementById("btn-close-settings")!.addEventListener("click", () => {
   settingsSheet.classList.add("hidden");
@@ -570,22 +783,70 @@ settingsSheet.addEventListener("click", (ev) => {
 (document.getElementById("settings-height") as HTMLInputElement).addEventListener("change", (ev) => {
   const val = Number((ev.target as HTMLInputElement).value) || 175;
   solver.setHeightCm(val);
+  orchestrator.setHeightCm(val);
 });
 
 (document.getElementById("settings-model") as HTMLSelectElement).addEventListener("change", (ev) => {
-  const v = (ev.target as HTMLSelectElement).value as ModelVariant;
-  if (v !== activeModel && (sourceMode === "camera" || sourceMode === "video")) {
-    void ensureModelLoaded(v);
+  const v = (ev.target as HTMLSelectElement).value as ClinicalEngineId;
+  setEngineSelectValue(v);
+  if (sourceMode === "camera" || sourceMode === "video") {
+    void ensureEngineLoaded(v);
   }
+});
+
+(document.getElementById("select-cadence") as HTMLSelectElement).addEventListener("change", (ev) => {
+  setCadenceHz(Number((ev.target as HTMLSelectElement).value));
+});
+(document.getElementById("settings-cadence") as HTMLSelectElement).addEventListener("change", (ev) => {
+  setCadenceHz(Number((ev.target as HTMLSelectElement).value));
+});
+
+(document.getElementById("settings-ort-backend") as HTMLSelectElement).addEventListener("change", (ev) => {
+  ortBackendPref = (ev.target as HTMLSelectElement).value as OrtBackendPref;
+  if (isOnnxEngine(activeEngine) && (sourceMode === "camera" || sourceMode === "video")) {
+    void ensureEngineLoaded(activeEngine);
+  }
+});
+
+(document.getElementById("settings-model-url") as HTMLInputElement).addEventListener("change", (ev) => {
+  setModelBaseUrl((ev.target as HTMLInputElement).value);
+  void refreshModelPackStatus(false);
+});
+
+(document.getElementById("input-onnx-files") as HTMLInputElement).addEventListener("change", async (ev) => {
+  const files = Array.from((ev.target as HTMLInputElement).files ?? []);
+  if (!files.length) return;
+  setLoading(true, `Importing ${files.length} clinical ONNX model file(s) into browser storage...`);
+  try {
+    const imported: string[] = [];
+    for (const f of files) {
+      const res = await importLocalModelFile(f);
+      imported.push(`${res.filename} (${res.sizeMb.toFixed(1)} MB)`);
+    }
+    await refreshModelPackStatus(false);
+    alert(`Saved permanently to browser OPFS cache:\n${imported.join("\n")}`);
+  } catch (err) {
+    alert(`Model import failed: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    setLoading(false);
+    (ev.target as HTMLInputElement).value = "";
+  }
+});
+
+document.getElementById("btn-clear-models")!.addEventListener("click", async () => {
+  await clearCachedModels();
+  await refreshModelPackStatus(false);
 });
 
 (document.getElementById("chk-portrait-fill") as HTMLInputElement).addEventListener("change", (ev) => {
   portraitFill = (ev.target as HTMLInputElement).checked;
   poseFilter.reset();
+  orchestrator.resetTracking();
 });
 (document.getElementById("chk-mirror") as HTMLInputElement).addEventListener("change", (ev) => {
   mirrorVideo = (ev.target as HTMLInputElement).checked;
   poseFilter.reset();
+  orchestrator.resetTracking();
 });
 
 document.getElementById("btn-switch-source")!.addEventListener("click", () => {
@@ -596,6 +857,7 @@ document.getElementById("btn-switch-source")!.addEventListener("click", () => {
 
 window.addEventListener("orientationchange", () => {
   poseFilter.reset();
+  orchestrator.resetTracking();
   setTimeout(() => threeViewer.resize(), 150);
 });
 

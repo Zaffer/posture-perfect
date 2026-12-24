@@ -40,6 +40,10 @@ export interface RawPoseEstimate {
   joints3d: Record<string, Vec3>;
   joints2d: Record<string, Vec2>;
   confidences: Record<string, number>;
+  spine2d?: Record<string, Vec2>;
+  spine3d?: Record<string, Vec3>;
+  anatomicalMarkers3d?: Record<string, Vec3>;
+  bbox?: [number, number, number, number];
   isCameraSpace: boolean;
   inferenceMs: number;
 }

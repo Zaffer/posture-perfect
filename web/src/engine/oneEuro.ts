@@ -25,7 +25,7 @@ class OneEuroVec {
     }
 
     const dt = Math.max(tSec - this.tPrev, 1e-4);
-    if (dt > 0.5) {
+    if (dt > 2.5) {
       this.xPrev = [...x];
       this.dxPrev = x.map(() => 0);
       this.tPrev = tSec;
@@ -68,35 +68,55 @@ export class OneEuroPoseFilter {
     this.f2.clear();
   }
 
-  apply(est: RawPoseEstimate, tSec: number): RawPoseEstimate {
-    if (!est.detected) return est;
-    const joints3d: Record<string, Vec3> = {};
-    const joints2d: Record<string, Vec2> = {};
-
-    for (const [k, v] of Object.entries(est.joints3d)) {
-      let f = this.f3.get(k);
+  private filterRecord3d(
+    rec: Record<string, Vec3> | undefined,
+    prefix: string,
+    tSec: number
+  ): Record<string, Vec3> | undefined {
+    if (!rec) return undefined;
+    const out: Record<string, Vec3> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      const key = `${prefix}:${k}`;
+      let f = this.f3.get(key);
       if (!f) {
         f = new OneEuroVec(this.minCutoff3d, this.beta3d);
-        this.f3.set(k, f);
+        this.f3.set(key, f);
       }
       const res = f.filter(v, tSec);
-      joints3d[k] = [res[0], res[1], res[2]];
+      out[k] = [res[0], res[1], res[2]];
     }
+    return out;
+  }
 
-    for (const [k, v] of Object.entries(est.joints2d)) {
-      let f = this.f2.get(k);
+  private filterRecord2d(
+    rec: Record<string, Vec2> | undefined,
+    prefix: string,
+    tSec: number
+  ): Record<string, Vec2> | undefined {
+    if (!rec) return undefined;
+    const out: Record<string, Vec2> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      const key = `${prefix}:${k}`;
+      let f = this.f2.get(key);
       if (!f) {
         f = new OneEuroVec(this.minCutoff2d, this.beta2d);
-        this.f2.set(k, f);
+        this.f2.set(key, f);
       }
       const res = f.filter(v, tSec);
-      joints2d[k] = [res[0], res[1]];
+      out[k] = [res[0], res[1]];
     }
+    return out;
+  }
 
+  apply(est: RawPoseEstimate, tSec: number): RawPoseEstimate {
+    if (!est.detected) return est;
     return {
       ...est,
-      joints3d,
-      joints2d,
+      joints3d: this.filterRecord3d(est.joints3d, "j3", tSec) ?? {},
+      joints2d: this.filterRecord2d(est.joints2d, "j2", tSec) ?? {},
+      spine3d: this.filterRecord3d(est.spine3d, "s3", tSec),
+      spine2d: this.filterRecord2d(est.spine2d, "s2", tSec),
+      anatomicalMarkers3d: this.filterRecord3d(est.anatomicalMarkers3d, "mk", tSec),
     };
   }
 }
