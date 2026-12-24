@@ -130,6 +130,7 @@ class OneEuroPoseFilter(PoseFilter):
                 self.beta_3d,
                 timestamp_s,
             ),
+            body_surface_3d=estimate.body_surface_3d,
             is_camera_space=estimate.is_camera_space,
             inference_ms=estimate.inference_ms,
             metadata=dict(estimate.metadata),

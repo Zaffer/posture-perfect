@@ -613,6 +613,7 @@ class SpineSplineSolver(SkeletonSolver):
             rib_curves_3d=rib_curves_3d,
             scapula_polys_3d=scapula_polys,
             pelvis_ring_3d=pelvis_ring,
+            body_surface_3d=estimate.body_surface_3d,
             joints_3d=j3,
             joints_2d=joints_2d_proj,
             confidences=dict(confs),

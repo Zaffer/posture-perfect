@@ -82,7 +82,23 @@ def draw_anatomical_ar_overlay(
             rad_px = int(np.clip(abs(edge_px[0] - c_px[0]), 12, 90))
             cv2.circle(canvas, c_px, rad_px, (215, 230, 245), 2, cv2.LINE_AA)
 
-        # 6. All 25 Oriented Vertebrae (S1 -> L5..L1 -> T12..T1 -> C7..C1)
+        # 6. Vertical Sagittal Plumb Line from S1 up to C1 height (makes SVA offset immediately visible!)
+        if skel.vertebrae:
+            p_s1 = skel.vertebrae[0].position_m
+            p_c1 = skel.vertebrae[-1].position_m
+            plumb_top = np.array([p_s1[0], p_c1[1] - 0.04, p_s1[2]], dtype=np.float64)
+            pt_bot = _to_px(intr.project(p_s1))
+            pt_top = _to_px(intr.project(plumb_top))
+            # Draw crisp dashed emerald vertical plumb line
+            steps = 16
+            for k in range(0, steps, 2):
+                a = k / steps
+                b = min((k + 1) / steps, 1.0)
+                q0 = (int(pt_bot[0] + a * (pt_top[0] - pt_bot[0])), int(pt_bot[1] + a * (pt_top[1] - pt_bot[1])))
+                q1 = (int(pt_bot[0] + b * (pt_top[0] - pt_bot[0])), int(pt_bot[1] + b * (pt_top[1] - pt_bot[1])))
+                cv2.line(canvas, q0, q1, (110, 225, 110), 1, cv2.LINE_AA)
+
+        # 7. All 25 Oriented Vertebrae (S1 -> L5..L1 -> T12..T1 -> C7..C1)
         if skel.vertebrae:
             centers_3d = np.asarray([v.position_m for v in skel.vertebrae], dtype=np.float64)
             centers_2d = intr.project(centers_3d)
@@ -124,7 +140,7 @@ def draw_anatomical_ar_overlay(
 
 
 def _draw_hud(canvas: np.ndarray, output: PipelineOutput) -> None:
-    panel_w, panel_h = 330, 245
+    panel_w, panel_h = 335, 265
     roi = canvas[14 : 14 + panel_h, 14 : 14 + panel_w].copy()
     bg = np.full_like(roi, (28, 18, 12))
     cv2.addWeighted(bg, 0.72, roi, 0.28, 0.0, roi)
@@ -159,9 +175,10 @@ def _draw_hud(canvas: np.ndarray, output: PipelineOutput) -> None:
         y += 26
         rows = [
             f"CVA (Neck):    {m.cva_deg:5.1f} deg  (target >50)",
-            f"Kyphosis T4-12:{m.thoracic_kyphosis_deg:5.1f} deg  (20-40)",
-            f"Lordosis L1-S1:{m.lumbar_lordosis_deg:5.1f} deg  (40-60)",
+            f"Kyphosis T4-12:{m.thoracic_kyphosis_deg:+5.1f} deg  (20-40)",
+            f"Lordosis L1-S1:{m.lumbar_lordosis_deg:+5.1f} deg  (40-60)",
             f"SVA Plumb:     {m.sva_cm:+5.1f} cm   (<4.0)",
+            f"Pelvic Tilt:   {(m.pelvic_tilt_deg or 0.0):+5.1f} deg  (7-12)",
             f"Shoulder Tilt: {(m.shoulder_obliquity_deg or 0.0):+5.1f} deg  | Yaw {(m.facing_angle_deg or 0.0):+4.0f}",
         ]
         for line in rows:

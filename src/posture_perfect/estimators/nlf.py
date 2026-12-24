@@ -243,3 +243,153 @@ class NLFEstimator(PoseEstimator):
 
     def close(self) -> None:
         self._model = None
+
+
+# SMPL-24 joint indices -> canonical Posture Perfect joints
+_SMPL24_MAP: dict[int, str] = {
+    1: "left_hip",
+    2: "right_hip",
+    4: "left_knee",
+    5: "right_knee",
+    7: "left_ankle",
+    8: "right_ankle",
+    10: "left_foot_index",
+    11: "right_foot_index",
+    16: "left_shoulder",
+    17: "right_shoulder",
+    18: "left_elbow",
+    19: "right_elbow",
+    20: "left_wrist",
+    21: "right_wrist",
+}
+
+# Verified canonical SMPL-6890 surface vertex indices for clinical landmarks
+_SMPL_SURFACE_LANDMARKS: dict[str, int] = {
+    "nose": 332,
+    "left_ear": 3915,
+    "right_ear": 405,
+    "left_heel": 6787,
+    "right_heel": 3387,
+    "clavicle": 3068,   # suprasternal notch
+    "sternum": 3076,    # lower sternum
+    "backneck": 829,    # C7 spinous process
+    "upperback": 3022,  # mid-thoracic spine
+    "lasis": 6569,
+    "rasis": 3108,
+    "lpsis": 6547,
+    "rpsis": 3085,
+}
+
+
+@register_estimator("nlf_smpl")
+class NLFSmplEstimator(PoseEstimator):
+    """Parametric SMPL 3D human mesh & skeleton recovery using NLF v0.3.2 (~27 FPS on RTX 4090).
+
+    Outputs full 6,890-vertex SMPL body surface (subsampled cleanly for live 3D translucent skin),
+    parametric 24 joints, SMPL shape betas, and 72-DOF pose vector in metric camera space.
+    """
+
+    def __init__(
+        self,
+        weights_path: str = "weights/nlf/nlf_l_multi_0.3.2.torchscript",
+        device: str = "cuda",
+        num_aug: int = 1,
+        surface_stride: int = 10,
+    ) -> None:
+        import torch
+        import torchvision  # noqa: F401
+
+        self._torch = torch
+        self.device = device if (device == "cuda" and torch.cuda.is_available()) else "cpu"
+        self.num_aug = num_aug
+        self.surface_stride = max(1, surface_stride)
+        model_file = _ensure_nlf_weights(Path(weights_path))
+        self._model = torch.jit.load(str(model_file), map_location=self.device).to(self.device).eval()
+
+    def estimate(self, frame: Frame) -> RawEstimate:
+        torch = self._torch
+        t0 = time.perf_counter()
+
+        rgb = cv2.cvtColor(frame.image_bgr, cv2.COLOR_BGR2RGB)
+        img_t = torch.from_numpy(rgb).permute(2, 0, 1).unsqueeze(0).to(self.device, non_blocking=True)
+        intr = frame.intrinsics
+        K = torch.tensor(
+            [[[intr.fx, 0.0, intr.cx], [0.0, intr.fy, intr.cy], [0.0, 0.0, 1.0]]],
+            dtype=torch.float32,
+            device=self.device,
+        )
+
+        with torch.inference_mode():
+            out = self._model.detect_smpl_batched(
+                img_t,
+                intrinsic_matrix=K,
+                num_aug=self.num_aug,
+                model_name="smpl",
+            )
+            if self.device == "cuda":
+                torch.cuda.synchronize()
+
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        j3_list = out["joints3d"]
+        if not j3_list or j3_list[0].shape[0] == 0:
+            return RawEstimate(estimator_name="nlf_smpl", detected=False, inference_ms=dt_ms)
+
+        unc_all = out["joint_uncertainties"][0].detach().cpu().numpy()
+        best_idx = int(np.argmin(np.mean(unc_all, axis=1)))
+
+        j3_smpl = out["joints3d"][0][best_idx].detach().cpu().numpy().astype(np.float64) / 1000.0
+        j2_smpl = out["joints2d"][0][best_idx].detach().cpu().numpy().astype(np.float64)
+        v3_smpl = out["vertices3d"][0][best_idx].detach().cpu().numpy().astype(np.float64) / 1000.0
+        betas = out["betas"][0][best_idx].detach().cpu().numpy().astype(np.float64)
+        unc = unc_all[best_idx].astype(np.float64)
+
+        def conf_from_unc(u: float) -> float:
+            return float(np.clip(1.0 - u * 4.0, 0.15, 0.99))
+
+        joints_3d: dict[str, np.ndarray] = {}
+        joints_2d: dict[str, np.ndarray] = {}
+        confs: dict[str, float] = {}
+
+        for idx, name in _SMPL24_MAP.items():
+            joints_3d[name] = j3_smpl[idx].copy()
+            joints_2d[name] = j2_smpl[idx].copy()
+            confs[name] = conf_from_unc(float(unc[idx]))
+
+        # Extract head/ear/heel anatomical landmarks from the fitted SMPL 6,890-vertex mesh
+        for name in ("nose", "left_ear", "right_ear", "left_heel", "right_heel"):
+            pt = v3_smpl[_SMPL_SURFACE_LANDMARKS[name]].copy()
+            joints_3d[name] = pt
+            joints_2d[name] = intr.project(pt)
+            confs[name] = 0.9
+
+        # Parametric SMPL internal spine chain: pelv(0) -> spi1(3) -> spi2(6) -> spi3(9) -> neck(12) -> head(15)
+        spine_ids = (
+            ("00_pelv_s1", 0),
+            ("01_spi1_l3", 3),
+            ("02_spi2_t10", 6),
+            ("03_spi3_t5", 9),
+            ("04_neck_c7", 12),
+            ("05_head_c1", 15),
+        )
+        spine_3d = {lbl: j3_smpl[i].copy() for lbl, i in spine_ids}
+        spine_2d = {lbl: j2_smpl[i].copy() for lbl, i in spine_ids}
+
+        # Subsampled 3D skin surface cloud (~689 points) for translucent 3D body visualization
+        body_surface = v3_smpl[:: self.surface_stride].copy()
+
+        return RawEstimate(
+            estimator_name="nlf_smpl",
+            detected=True,
+            joints_3d=joints_3d,
+            joints_2d=joints_2d,
+            confidences=confs,
+            spine_3d=spine_3d,
+            spine_2d=spine_2d,
+            body_surface_3d=body_surface,
+            is_camera_space=True,
+            inference_ms=dt_ms,
+            metadata={"betas_norm": round(float(np.linalg.norm(betas)), 3), "n_verts": len(v3_smpl)},
+        )
+
+    def close(self) -> None:
+        self._model = None

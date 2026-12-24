@@ -94,6 +94,8 @@ class RawEstimate:
     spine_3d: dict[str, np.ndarray] = field(default_factory=dict)
     # Optional dense optical-mocap anatomical markers (e.g., NLF bml_movi_87: lasis, lpsis, sternum, backneck, scapulae)
     anatomical_markers_3d: dict[str, np.ndarray] = field(default_factory=dict)
+    # Optional subsampled 3D body surface vertices (N, 3) in meters for translucent skin visualization
+    body_surface_3d: np.ndarray | None = None
     is_camera_space: bool = False
     inference_ms: float = 0.0
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -141,6 +143,7 @@ class PostureSkeleton3D:
     rib_curves_3d: list[np.ndarray] = field(default_factory=list)  # each (K, 3)
     scapula_polys_3d: dict[str, np.ndarray] = field(default_factory=dict)  # left/right (3, 3)
     pelvis_ring_3d: np.ndarray | None = None  # (M, 3) iliac crest & pelvic girdle outline
+    body_surface_3d: np.ndarray | None = None  # optional (N, 3) translucent skin point cloud
     joints_3d: dict[str, np.ndarray] = field(default_factory=dict)
     joints_2d: dict[str, np.ndarray] = field(default_factory=dict)
     confidences: dict[str, float] = field(default_factory=dict)
@@ -166,6 +169,11 @@ class PostureSkeleton3D:
             "pelvis_ring": (
                 [[round(float(c), 4) for c in pt] for pt in self.pelvis_ring_3d]
                 if self.pelvis_ring_3d is not None
+                else None
+            ),
+            "body_surface": (
+                [[round(float(c), 3) for c in pt] for pt in self.body_surface_3d]
+                if self.body_surface_3d is not None
                 else None
             ),
             "joints_3d": {

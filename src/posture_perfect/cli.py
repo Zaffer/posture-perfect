@@ -151,17 +151,28 @@ def cmd_run(
         vcfg["initial_rotate_deg"] = int(cfg.get("source", {}).get("rotate_deg", 0)) % 360
         vcfg["initial_mirror"] = bool(cfg.get("source", {}).get("mirror", False))
         vcfg["initial_estimator"] = str(cfg.get("estimator", {}).get("name", "mediapipe"))
+        vcfg["initial_source"] = (
+            f"video:{cfg['source']['path']}"
+            if cfg.get("source", {}).get("name") == "video_file"
+            else "webcam"
+        )
 
     src, pipeline, vwr = build_from_config(cfg)
     swap_q: queue.Queue[str] = queue.Queue()
     rot_q: queue.Queue[int] = queue.Queue()
     mir_q: queue.Queue[bool] = queue.Queue()
+    src_q: queue.Queue[str] = queue.Queue()
+    pb_q: queue.Queue[dict] = queue.Queue()
     if hasattr(vwr, "on_swap_estimator"):
         vwr.on_swap_estimator = lambda name: swap_q.put(name)
     if hasattr(vwr, "on_set_rotation"):
         vwr.on_set_rotation = lambda deg: rot_q.put(deg)
     if hasattr(vwr, "on_set_mirror"):
         vwr.on_set_mirror = lambda m: mir_q.put(m)
+    if hasattr(vwr, "on_select_source"):
+        vwr.on_select_source = lambda sid: src_q.put(sid)
+    if hasattr(vwr, "on_playback"):
+        vwr.on_playback = lambda cmd: pb_q.put(cmd)
 
     console.print(
         f"[bold cyan]Running pipeline:[/bold cyan] "
@@ -172,41 +183,95 @@ def cmd_run(
         f"viewer={cfg.get('viewer', {}).get('name', 'web_live_3d')}"
     )
 
-    is_video_loop = bool(cfg.get("source", {}).get("loop", False))
     try:
-        with src:
-            for frame in src.frames():
-                t_loop = time.perf_counter()
-                while not swap_q.empty():
-                    new_est = swap_q.get_nowait()
-                    try:
-                        console.print(f"[yellow]Hot-swapping estimator -> {new_est}[/yellow]")
-                        pipeline.swap_estimator(new_est)
-                    except Exception as exc:
-                        console.print(f"[red]Estimator swap failed ({new_est}): {exc}[/red]")
+        while True:
+            switched_source = False
+            is_video_src = hasattr(src, "total_frames")
+            with src:
+                for frame in src.frames():
+                    t_loop = time.perf_counter()
 
-                while not rot_q.empty():
-                    new_deg = rot_q.get_nowait()
-                    console.print(f"[yellow]Rotating camera feed -> {new_deg}°[/yellow]")
-                    src.set_rotation(new_deg)
-                    if hasattr(pipeline.pose_filter, "reset"):
-                        pipeline.pose_filter.reset()
+                    while not swap_q.empty():
+                        new_est = swap_q.get_nowait()
+                        try:
+                            console.print(f"[yellow]Hot-swapping estimator -> {new_est}[/yellow]")
+                            pipeline.swap_estimator(new_est)
+                        except Exception as exc:
+                            console.print(f"[red]Estimator swap failed ({new_est}): {exc}[/red]")
 
-                while not mir_q.empty():
-                    new_mir = mir_q.get_nowait()
-                    console.print(f"[yellow]Mirror camera feed -> {new_mir}[/yellow]")
-                    src.set_mirror(new_mir)
-                    if hasattr(pipeline.pose_filter, "reset"):
-                        pipeline.pose_filter.reset()
+                    while not rot_q.empty():
+                        new_deg = rot_q.get_nowait()
+                        console.print(f"[yellow]Rotating camera feed -> {new_deg}°[/yellow]")
+                        src.set_rotation(new_deg)
+                        if hasattr(pipeline.pose_filter, "reset"):
+                            pipeline.pose_filter.reset()
 
-                output = pipeline.process_frame(frame)
-                if not vwr.show(output):
-                    break
-                # Pace looped video replay at ~25 FPS so playback feels natural
-                if is_video_loop:
-                    rem = 0.04 - (time.perf_counter() - t_loop)
-                    if rem > 0.0:
-                        time.sleep(rem)
+                    while not mir_q.empty():
+                        new_mir = mir_q.get_nowait()
+                        console.print(f"[yellow]Mirror camera feed -> {new_mir}[/yellow]")
+                        src.set_mirror(new_mir)
+                        if hasattr(pipeline.pose_filter, "reset"):
+                            pipeline.pose_filter.reset()
+
+                    while not pb_q.empty():
+                        cmd = pb_q.get_nowait()
+                        act = cmd.get("action")
+                        if is_video_src:
+                            if act == "pause":
+                                src.set_paused(True)
+                            elif act == "play":
+                                src.set_paused(False)
+                            elif act == "step":
+                                src.step(int(cmd.get("delta", 1)))
+                            elif act == "seek":
+                                src.seek(int(cmd.get("frame_idx", 0)))
+
+                    if not src_q.empty():
+                        new_sid = src_q.get_nowait()
+                        try:
+                            if new_sid == "webcam":
+                                console.print("[yellow]Switching source -> Live Webcam[/yellow]")
+                                new_src = create_source(
+                                    "webcam",
+                                    rotate_deg=getattr(vwr, "rotate_deg", 0),
+                                    mirror=getattr(vwr, "mirror", False),
+                                )
+                            elif new_sid.startswith("video:"):
+                                vpath = new_sid[len("video:") :]
+                                console.print(f"[yellow]Switching source -> {vpath}[/yellow]")
+                                new_src = create_source("video_file", path=vpath, loop=True)
+                            else:
+                                new_src = None
+                            if new_src is not None:
+                                src = new_src
+                                if hasattr(pipeline.pose_filter, "reset"):
+                                    pipeline.pose_filter.reset()
+                                switched_source = True
+                                break
+                        except Exception as exc:
+                            console.print(f"[red]Source switch failed ({new_sid}): {exc}[/red]")
+
+                    if hasattr(vwr, "playback_info"):
+                        vwr.playback_info = (
+                            {
+                                "is_video": True,
+                                "paused": bool(getattr(src, "paused", False)),
+                                "frame_idx": int(getattr(src, "current_frame_idx", frame.frame_idx)),
+                                "total_frames": int(getattr(src, "total_frames", 1)),
+                            }
+                            if is_video_src
+                            else {"is_video": False}
+                        )
+
+                    output = pipeline.process_frame(frame)
+                    if not vwr.show(output):
+                        return
+                    if is_video_src and bool(getattr(src, "loop", False)):
+                        rem = 0.04 - (time.perf_counter() - t_loop)
+                        if rem > 0.0:
+                            time.sleep(rem)
+            if not switched_source:
+                break
     except KeyboardInterrupt:
         console.print("\n[yellow]Interrupted by user.[/yellow]")
     finally:
