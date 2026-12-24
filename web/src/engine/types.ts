@@ -14,9 +14,10 @@ export interface CameraIntrinsics {
 export function makePortraitAwareIntrinsics(
   width: number,
   height: number,
-  longSideFovDeg = 72.0
+  longSideFovDeg = 72.0,
+  sensorLongSidePx?: number
 ): CameraIntrinsics {
-  const longSide = Math.max(width, height);
+  const longSide = sensorLongSidePx ?? Math.max(width, height);
   const f = (longSide * 0.5) / Math.tan(((longSideFovDeg * Math.PI) / 180) * 0.5);
   return {
     width,

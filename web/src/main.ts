@@ -15,6 +15,13 @@ import { ClinicalThreeViewer } from "./render/threeViewer";
 type SourceMode = "idle" | "camera" | "video" | "demo";
 type ViewMode = "ar" | "3d" | "split";
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
+const appEl = document.getElementById("app") as HTMLElement;
+const paneArEl = document.getElementById("pane-ar") as HTMLElement;
 const videoEl = document.getElementById("video") as HTMLVideoElement;
 const arCanvas = document.getElementById("ar-canvas") as HTMLCanvasElement;
 const arCtx = arCanvas.getContext("2d")!;
@@ -43,9 +50,11 @@ let viewMode: ViewMode = "ar";
 let facingMode: "user" | "environment" = "user";
 let rotateDeg = 0;
 let mirrorVideo = true;
+let portraitFill = true;
 let activeModel: ModelVariant = "full";
 let activeStream: MediaStream | null = null;
 let activeVideoUrl: string | null = null;
+let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 let demoStartMs = performance.now();
 let lastMetrics: PostureMetrics | null = null;
 let fpsEma = 30;
@@ -120,14 +129,16 @@ async function startCamera(): Promise<void> {
   (document.getElementById("settings-model") as HTMLSelectElement).value = selectedModel;
 
   try {
-    // Request portrait-friendly resolution on mobile (falls back cleanly on landscape desktop webcams)
-    const isPortraitScreen = window.innerHeight >= window.innerWidth;
+    // Request native sensor resolution (1280x720). On iOS Safari and Android Chrome,
+    // requesting native landscape dimensions lets the OS rotate the stream to 720x1280
+    // automatically in portrait mode; swapping width/height in constraints often causes
+    // mobile camera drivers to fall back to an un-rotated landscape stream.
     const constraints: MediaStreamConstraints = {
       audio: false,
       video: {
         facingMode: { ideal: facingMode },
-        width: { ideal: isPortraitScreen ? 720 : 1280 },
-        height: { ideal: isPortraitScreen ? 1280 : 720 },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
         frameRate: { ideal: 30, max: 60 },
       },
     };
@@ -190,14 +201,38 @@ function setViewMode(mode: ViewMode): void {
   requestAnimationFrame(() => threeViewer.resize());
 }
 
-function drawPreparedVideoFrame(): { w: number; h: number } | null {
+function drawPreparedVideoFrame(): { w: number; h: number; sensorLongSide: number } | null {
   const vw = videoEl.videoWidth;
   const vh = videoEl.videoHeight;
   if (!vw || !vh) return null;
 
+  const sensorLongSide = Math.max(vw, vh);
   const swap = rotateDeg === 90 || rotateDeg === 270;
-  const outW = swap ? vh : vw;
-  const outH = swap ? vw : vh;
+
+  // If the user holds a phone in portrait mode, some mobile camera drivers still deliver
+  // a landscape buffer (vw > vh) with the person upright in the center. Center-crop a
+  // portrait slice matching the AR viewport so it fills the portrait screen edge-to-edge.
+  let sx = 0;
+  let sy = 0;
+  let sw = vw;
+  let sh = vh;
+  const isPortraitViewport = window.innerHeight > window.innerWidth;
+  if (
+    sourceMode === "camera" &&
+    portraitFill &&
+    isPortraitViewport &&
+    !swap &&
+    vw > vh
+  ) {
+    const paneW = paneArEl.clientWidth || window.innerWidth;
+    const paneH = paneArEl.clientHeight || window.innerHeight;
+    const targetAspect = Math.min(Math.max(paneW / Math.max(paneH, 1), 0.45), 0.85);
+    sw = Math.min(vw, Math.max(160, Math.round(vh * targetAspect)));
+    sx = Math.round((vw - sw) * 0.5);
+  }
+
+  const outW = swap ? sh : sw;
+  const outH = swap ? sw : sh;
 
   if (prepCanvas.width !== outW || prepCanvas.height !== outH) {
     prepCanvas.width = outW;
@@ -209,10 +244,10 @@ function drawPreparedVideoFrame(): { w: number; h: number } | null {
   prepCtx.translate(outW * 0.5, outH * 0.5);
   if (mirrorVideo) prepCtx.scale(-1, 1);
   if (rotateDeg !== 0) prepCtx.rotate((rotateDeg * Math.PI) / 180);
-  prepCtx.drawImage(videoEl, -vw * 0.5, -vh * 0.5, vw, vh);
+  prepCtx.drawImage(videoEl, sx, sy, sw, sh, -sw * 0.5, -sh * 0.5, sw, sh);
   prepCtx.restore();
 
-  return { w: outW, h: outH };
+  return { w: outW, h: outH, sensorLongSide };
 }
 
 function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
@@ -312,12 +347,12 @@ function tick(nowMs: number): void {
   if (videoEl.readyState >= 2) {
     const dims = drawPreparedVideoFrame();
     if (dims) {
-      const { w, h } = dims;
+      const { w, h, sensorLongSide } = dims;
       if (arCanvas.width !== w || arCanvas.height !== h) {
         arCanvas.width = w;
         arCanvas.height = h;
       }
-      const intr = makePortraitAwareIntrinsics(w, h, 74);
+      const intr = makePortraitAwareIntrinsics(w, h, 74, sensorLongSide);
       const raw = engine.estimate(prepCanvas, nowMs, w, h);
       const filt = poseFilter.apply(raw, nowMs / 1000);
       const skel = solver.solve(filt, intr);
@@ -407,6 +442,10 @@ settingsSheet.addEventListener("click", (ev) => {
   }
 });
 
+(document.getElementById("chk-portrait-fill") as HTMLInputElement).addEventListener("change", (ev) => {
+  portraitFill = (ev.target as HTMLInputElement).checked;
+  poseFilter.reset();
+});
 (document.getElementById("chk-mirror") as HTMLInputElement).addEventListener("change", (ev) => {
   mirrorVideo = (ev.target as HTMLInputElement).checked;
   poseFilter.reset();
@@ -429,5 +468,120 @@ document.getElementById("btn-switch-source")!.addEventListener("click", () => {
   stopCurrentSource();
   startOverlay.classList.remove("hidden");
 });
+
+// Fullscreen toggle (uses Fullscreen API where supported, with Focus Mode fallback on iOS Safari)
+const btnFullscreen = document.getElementById("btn-fullscreen") as HTMLButtonElement;
+const iconFsEnter = document.getElementById("icon-fs-enter")!;
+const iconFsExit = document.getElementById("icon-fs-exit")!;
+
+function isNativeFullscreen(): boolean {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+}
+
+function syncFullscreenUI(): void {
+  const active = isNativeFullscreen() || appEl.classList.contains("focus-mode");
+  btnFullscreen.classList.toggle("active", active);
+  iconFsEnter.classList.toggle("hidden", active);
+  iconFsExit.classList.toggle("hidden", !active);
+  requestAnimationFrame(() => threeViewer.resize());
+}
+
+async function toggleFullscreen(): Promise<void> {
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void> | void;
+  };
+  const root = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+
+  if (isNativeFullscreen()) {
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+    } catch {
+      // Ignore exit errors
+    }
+    appEl.classList.remove("focus-mode");
+    syncFullscreenUI();
+    return;
+  }
+
+  if (root.requestFullscreen || root.webkitRequestFullscreen) {
+    try {
+      if (root.requestFullscreen) await root.requestFullscreen();
+      else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+      syncFullscreenUI();
+      return;
+    } catch {
+      // Fall through to Focus Mode if browser blocks native fullscreen
+    }
+  }
+
+  // Fallback for iOS Safari (no Fullscreen API on non-video elements): toggle Focus Mode
+  appEl.classList.toggle("focus-mode");
+  syncFullscreenUI();
+}
+
+btnFullscreen.addEventListener("click", () => void toggleFullscreen());
+document.addEventListener("fullscreenchange", syncFullscreenUI);
+document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
+window.addEventListener("orientationchange", () => {
+  poseFilter.reset();
+  setTimeout(() => threeViewer.resize(), 150);
+});
+
+// PWA Install Prompt & Offline Service Worker Registration
+const btnInstallApp = document.getElementById("btn-install-app") as HTMLButtonElement;
+const btnInstallSettings = document.getElementById("btn-install-settings") as HTMLButtonElement;
+const iosInstallHint = document.getElementById("ios-install-hint") as HTMLElement;
+
+const isStandalone =
+  window.matchMedia("(display-mode: standalone)").matches ||
+  Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+
+if (isIOS && !isStandalone) {
+  iosInstallHint.classList.remove("hidden");
+}
+
+window.addEventListener("beforeinstallprompt", (ev) => {
+  ev.preventDefault();
+  deferredInstallPrompt = ev as BeforeInstallPromptEvent;
+  if (!isStandalone) {
+    btnInstallApp.classList.remove("hidden");
+    btnInstallSettings.classList.remove("hidden");
+  }
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  btnInstallApp.classList.add("hidden");
+  btnInstallSettings.classList.add("hidden");
+  iosInstallHint.classList.add("hidden");
+});
+
+async function triggerInstallPrompt(): Promise<void> {
+  if (!deferredInstallPrompt) return;
+  await deferredInstallPrompt.prompt();
+  const choice = await deferredInstallPrompt.userChoice;
+  if (choice.outcome === "accepted") {
+    deferredInstallPrompt = null;
+    btnInstallApp.classList.add("hidden");
+    btnInstallSettings.classList.add("hidden");
+  }
+}
+
+btnInstallApp.addEventListener("click", () => void triggerInstallPrompt());
+btnInstallSettings.addEventListener("click", () => void triggerInstallPrompt());
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {
+      // Service worker registration requires HTTPS or localhost
+    });
+  });
+}
 
 requestAnimationFrame(tick);
