@@ -82,16 +82,16 @@ def load_config(path: str | Path) -> dict[str, Any]:
 
 def build_from_config(cfg: dict[str, Any]) -> tuple[Any, PosturePipeline, Any]:
     """Instantiate (source, pipeline, viewer) from a declarative YAML dict."""
-    src_cfg = dict(cfg.get("source", {"name": "webcam"}))
-    est_cfg = dict(cfg.get("estimator", {"name": "mediapipe"}))
-    flt_cfg = dict(cfg.get("filter", {"name": "one_euro"}))
-    slv_cfg = dict(cfg.get("solver", {"name": "spine_spline"}))
-    vwr_cfg = dict(cfg.get("viewer", {"name": "web_live_3d"}))
+    src_cfg = dict(cfg.get("source") or {})
+    est_cfg = dict(cfg.get("estimator") or {})
+    flt_cfg = dict(cfg.get("filter") or {})
+    slv_cfg = dict(cfg.get("solver") or {})
+    vwr_cfg = dict(cfg.get("viewer") or {})
 
-    source = create_source(src_cfg.pop("name"), **src_cfg)
-    estimator = create_estimator(est_cfg.pop("name"), **est_cfg)
-    pose_filter = create_filter(flt_cfg.pop("name"), **flt_cfg)
-    solver = create_solver(slv_cfg.pop("name"), **slv_cfg)
-    viewer = create_viewer(vwr_cfg.pop("name"), **vwr_cfg)
+    source = create_source(src_cfg.pop("name", "webcam"), **src_cfg)
+    estimator = create_estimator(est_cfg.pop("name", "mediapipe"), **est_cfg)
+    pose_filter = create_filter(flt_cfg.pop("name", "one_euro"), **flt_cfg)
+    solver = create_solver(slv_cfg.pop("name", "spine_spline"), **slv_cfg)
+    viewer = create_viewer(vwr_cfg.pop("name", "web_live_3d"), **vwr_cfg)
 
     return source, PosturePipeline(estimator=estimator, pose_filter=pose_filter, solver=solver), viewer

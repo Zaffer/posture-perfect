@@ -125,6 +125,9 @@ def cmd_run(
     if video:
         cfg.setdefault("source", {})["name"] = "video_file"
         cfg["source"]["path"] = str(video)
+        # Loop video continuously when viewing interactively in web_live_3d unless max_frames is set
+        if max_frames is None and cfg.get("viewer", {}).get("name", "web_live_3d") == "web_live_3d":
+            cfg["source"].setdefault("loop", True)
     if max_frames is not None:
         cfg.setdefault("source", {})["max_frames"] = max_frames
     if rotate is not None:
@@ -142,7 +145,8 @@ def cmd_run(
     if out_dir is not None and cfg.get("viewer", {}).get("name") == "headless_dump":
         cfg["viewer"]["out_dir"] = str(out_dir)
     if cfg.get("viewer", {}).get("name", "web_live_3d") == "web_live_3d":
-        vcfg = cfg.setdefault("viewer", {})
+        vcfg = cfg.setdefault("viewer", {"name": "web_live_3d"})
+        vcfg.setdefault("name", "web_live_3d")
         vcfg["port"] = port
         vcfg["initial_rotate_deg"] = int(cfg.get("source", {}).get("rotate_deg", 0)) % 360
         vcfg["initial_mirror"] = bool(cfg.get("source", {}).get("mirror", False))
@@ -168,9 +172,11 @@ def cmd_run(
         f"viewer={cfg.get('viewer', {}).get('name', 'web_live_3d')}"
     )
 
+    is_video_loop = bool(cfg.get("source", {}).get("loop", False))
     try:
         with src:
             for frame in src.frames():
+                t_loop = time.perf_counter()
                 while not swap_q.empty():
                     new_est = swap_q.get_nowait()
                     try:
@@ -196,6 +202,11 @@ def cmd_run(
                 output = pipeline.process_frame(frame)
                 if not vwr.show(output):
                     break
+                # Pace looped video replay at ~25 FPS so playback feels natural
+                if is_video_loop:
+                    rem = 0.04 - (time.perf_counter() - t_loop)
+                    if rem > 0.0:
+                        time.sleep(rem)
     except KeyboardInterrupt:
         console.print("\n[yellow]Interrupted by user.[/yellow]")
     finally:
