@@ -8,7 +8,10 @@ import asyncio
 import base64
 import json
 import threading
+import time
 from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -40,6 +43,8 @@ _HTML_PAGE = """<!DOCTYPE html>
   }
   button:hover, select:hover { border-color: var(--accent); }
   button.active { background: #0ea5e9; color: #082f49; font-weight: 600; border-color: #38bdf8; }
+  button.rec-on { background: #ef4444; color: #fff; border-color: #f87171; font-weight: 700; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.65; } }
   main { flex: 1; display: grid; grid-template-columns: 1.15fr 1fr; gap: 10px; padding: 10px; min-height: 0; }
   .card {
     background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
@@ -78,6 +83,8 @@ _HTML_PAGE = """<!DOCTYPE html>
     <button id="btn-rot-cw" title="Rotate camera 90° clockwise">↻ 90°</button>
     <span id="rot-badge" style="font-size:12px;color:#cbd5e1;min-width:34px;text-align:center;">0°</span>
     <button id="btn-mirror" title="Mirror video horizontally">Mirror</button>
+    <button id="btn-rec" title="Record clean raw video clip to recordings/">● Rec</button>
+    <span id="rec-status" style="font-size:12px;color:#f87171;min-width:52px;"></span>
     <button id="btn-ribs" class="active">Ribs</button>
     <button id="btn-scap" class="active">Scapulae</button>
     <button id="btn-limbs" class="active">Limbs</button>
@@ -297,14 +304,37 @@ function updateMetrics(m, estName, totalMs) {
   document.getElementById('m-flags').textContent = (m.flags && m.flags.length) ? m.flags.join(' • ') : 'Aligned / Neutral';
 }
 
-// Populate estimator selector & wire rotation/mirror controls
+// Populate estimator selector & wire rotation/mirror/record controls
 let currentRot = 0;
 let currentMirror = false;
+let isRecording = false;
 
 function syncRotUI() {
   document.getElementById('rot-badge').textContent = `${currentRot}°`;
   document.getElementById('btn-mirror').classList.toggle('active', currentMirror);
 }
+
+function syncRecUI(rec, secs, lastFile) {
+  isRecording = !!rec;
+  const btn = document.getElementById('btn-rec');
+  const st = document.getElementById('rec-status');
+  btn.classList.toggle('rec-on', isRecording);
+  btn.textContent = isRecording ? '■ Stop' : '● Rec';
+  if (isRecording) {
+    st.style.color = '#f87171';
+    st.textContent = `${(secs || 0).toFixed(1)}s`;
+  } else if (lastFile) {
+    st.style.color = '#4ade80';
+    st.textContent = `Saved: ${lastFile.split('/').pop()}`;
+  } else {
+    st.textContent = '';
+  }
+}
+
+document.getElementById('btn-rec').onclick = async () => {
+  const res = await fetch('/api/record/toggle', { method: 'POST' }).then(r => r.json());
+  syncRecUI(res.recording, 0, res.last_saved_path);
+};
 
 async function applyRotation(deg) {
   currentRot = ((deg % 360) + 360) % 360;
@@ -330,6 +360,7 @@ fetch('/api/state').then(r => r.json()).then(st => {
   currentRot = st.rotate_deg || 0;
   currentMirror = !!st.mirror;
   syncRotUI();
+  syncRecUI(st.recording, st.record_seconds, st.last_saved_path);
   const sel = document.getElementById('est-select');
   for (const name of (st.estimators || [])) {
     const opt = document.createElement('option');
@@ -353,6 +384,7 @@ function connectWS() {
     if (msg.jpeg_b64) document.getElementById('ar-img').src = 'data:image/jpeg;base64,' + msg.jpeg_b64;
     rebuildSkeleton(msg.skeleton);
     updateMetrics(msg.metrics, msg.estimator, msg.total_ms);
+    if (msg.recording) syncRecUI(true, msg.record_seconds, null);
   };
   ws.onclose = () => {
     document.getElementById('dot').style.background = '#f59e0b';
@@ -394,6 +426,7 @@ class WebLive3DViewer(Viewer):
         initial_rotate_deg: int = 0,
         initial_mirror: bool = False,
         initial_estimator: str = "",
+        recordings_dir: str = "recordings",
         start_server: bool = True,
     ) -> None:
         import uvicorn
@@ -409,9 +442,17 @@ class WebLive3DViewer(Viewer):
         self.rotate_deg = int(initial_rotate_deg) % 360
         self.mirror = bool(initial_mirror)
         self.active_estimator = initial_estimator
+        self.recordings_dir = Path(recordings_dir)
         self._latest_payload: str | None = None
         self._lock = threading.Lock()
         self._stop = False
+        self._recording = False
+        self._rec_writer: cv2.VideoWriter | None = None
+        self._rec_path: Path | None = None
+        self._rec_start_t: float = 0.0
+        self._rec_frames: int = 0
+        self._rec_size: tuple[int, int] | None = None
+        self._last_saved_path: str | None = None
 
         app = FastAPI(title="Posture Perfect Live 3D Workbench")
         self.app = app
@@ -430,12 +471,42 @@ class WebLive3DViewer(Viewer):
 
         @app.get("/api/state")
         async def get_state() -> dict[str, Any]:
-            return {
-                "estimators": list_plugins()["estimators"],
-                "active_estimator": self.active_estimator,
-                "rotate_deg": self.rotate_deg,
-                "mirror": self.mirror,
-            }
+            with self._lock:
+                secs = (time.perf_counter() - self._rec_start_t) if self._recording else 0.0
+                return {
+                    "estimators": list_plugins()["estimators"],
+                    "active_estimator": self.active_estimator,
+                    "rotate_deg": self.rotate_deg,
+                    "mirror": self.mirror,
+                    "recording": self._recording,
+                    "record_seconds": round(secs, 1),
+                    "last_saved_path": self._last_saved_path,
+                }
+
+        @app.post("/api/record/toggle")
+        async def toggle_record() -> dict[str, Any]:
+            with self._lock:
+                if not self._recording:
+                    self.recordings_dir.mkdir(parents=True, exist_ok=True)
+                    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    self._rec_path = self.recordings_dir / f"rec_{ts}.mp4"
+                    self._rec_writer = None
+                    self._rec_size = None
+                    self._rec_frames = 0
+                    self._rec_start_t = time.perf_counter()
+                    self._recording = True
+                    print(f"[Posture Perfect] Recording started -> {self._rec_path}")
+                    return {
+                        "recording": True,
+                        "path": str(self._rec_path),
+                        "last_saved_path": self._last_saved_path,
+                    }
+                saved = self._stop_recording_locked()
+                return {
+                    "recording": False,
+                    "frames": self._rec_frames,
+                    "last_saved_path": saved,
+                }
 
         @app.post("/api/swap_estimator")
         async def swap_est(body: dict[str, Any]) -> dict[str, str]:
@@ -487,9 +558,42 @@ class WebLive3DViewer(Viewer):
             self._thread.start()
             print(f"\n[Posture Perfect] Live 3D + AR Workbench running at: http://{host}:{port}\n")
 
+    def _stop_recording_locked(self) -> str | None:
+        self._recording = False
+        saved: str | None = None
+        if self._rec_writer is not None:
+            self._rec_writer.release()
+            self._rec_writer = None
+        if self._rec_path is not None and self._rec_frames > 0:
+            saved = str(self._rec_path)
+            self._last_saved_path = saved
+            print(f"[Posture Perfect] Recording saved ({self._rec_frames} frames) -> {saved}")
+        self._rec_path = None
+        self._rec_size = None
+        return saved
+
     def show(self, output: PipelineOutput) -> bool:
         if self._stop:
             return False
+
+        # Save clean raw (already rotated/mirrored) frame if recording is active
+        with self._lock:
+            is_rec = self._recording
+            rec_secs = (time.perf_counter() - self._rec_start_t) if is_rec else 0.0
+            if is_rec and self._rec_path is not None:
+                raw_bgr = output.frame.image_bgr
+                h, w = raw_bgr.shape[:2]
+                if self._rec_writer is None:
+                    self._rec_writer = cv2.VideoWriter(
+                        str(self._rec_path), cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (w, h)
+                    )
+                    self._rec_size = (w, h)
+                elif self._rec_size != (w, h):
+                    # If user rotated mid-recording, resize gracefully to match writer dims
+                    raw_bgr = cv2.resize(raw_bgr, self._rec_size)
+                self._rec_writer.write(raw_bgr)
+                self._rec_frames += 1
+
         vis = draw_anatomical_ar_overlay(
             output, show_ribs=True, show_scapulae=True, show_hud=False, show_vertebra_labels=True
         )
@@ -503,6 +607,8 @@ class WebLive3DViewer(Viewer):
             "jpeg_b64": jpeg_b64,
             "skeleton": output.skeleton.to_wire_dict(),
             "metrics": output.metrics.to_dict(),
+            "recording": is_rec,
+            "record_seconds": round(rec_secs, 1),
         })
         with self._lock:
             self._latest_payload = payload
@@ -510,5 +616,8 @@ class WebLive3DViewer(Viewer):
 
     def close(self) -> None:
         self._stop = True
+        with self._lock:
+            if self._recording:
+                self._stop_recording_locked()
         if self._server is not None:
             self._server.should_exit = True

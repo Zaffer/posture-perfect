@@ -20,9 +20,11 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def test_web_live_3d_http_and_websocket_stream() -> None:
+def test_web_live_3d_http_and_websocket_stream(tmp_path) -> None:
     port = _free_port()
-    viewer = WebLive3DViewer(host="127.0.0.1", port=port, start_server=True)
+    viewer = WebLive3DViewer(
+        host="127.0.0.1", port=port, recordings_dir=str(tmp_path), start_server=True
+    )
     try:
         intr = CameraIntrinsics.from_fov(640, 480)
         img = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -74,6 +76,25 @@ def test_web_live_3d_http_and_websocket_stream() -> None:
                         assert len(msg["jpeg_b64"]) > 100
                         assert msg["skeleton"]["valid"] is True
                         assert len(msg["skeleton"]["vertebrae"]) == 25
+
+                    # Test starting and stopping live clean MP4 recording via API
+                    req_start = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/record/toggle", method="POST"
+                    )
+                    with urllib.request.urlopen(req_start, timeout=1.0) as resp:
+                        r1 = json.loads(resp.read().decode())
+                        assert r1["recording"] is True
+                    for _ in range(5):
+                        viewer.show(out)
+                    req_stop = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/record/toggle", method="POST"
+                    )
+                    with urllib.request.urlopen(req_stop, timeout=1.0) as resp:
+                        r2 = json.loads(resp.read().decode())
+                        assert r2["recording"] is False
+                        assert r2["frames"] == 5
+                        saved = tmp_path / r2["last_saved_path"].split("/")[-1]
+                        assert saved.exists() and saved.stat().st_size > 0
                     return
                 except Exception:
                     await asyncio.sleep(0.1)
