@@ -52,7 +52,7 @@ export class ClinicalPoseOrchestrator {
   private sp = new SpinePoseWebEngine();
   private bioSkel = new BioSkelWebEngine();
 
-  public activeEngine: ClinicalEngineId = "v5_0_bioskel";
+  public activeEngine: ClinicalEngineId = "v1_0_mp_lite";
   public activeBackendLabel = "WebGPU";
   private lastBbox: [number, number, number, number] | null = null;
   private missCount = 0;

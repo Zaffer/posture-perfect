@@ -100,7 +100,7 @@ let rotateDeg = 0;
 let mirrorVideo = true;
 let portraitFill = true;
 let autoDownloadCaptures = false;
-let activeEngine: ClinicalEngineId = "v5_0_bioskel";
+let activeEngine: ClinicalEngineId = "v1_0_mp_lite";
 let targetHz = 0; // 0 = Max Speed, >0 = throttled Hz, -1 = Manual Capture
 let ortBackendPref: OrtBackendPref = "auto";
 let activeStream: MediaStream | null = null;
@@ -173,33 +173,30 @@ async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<vo
 
   if (nlfAvail && spAvail && bioAvail) {
     startStatusEl.textContent =
-      "Full Clinical Suite ready: v5.1 FusionNLF-VA + BioSKEL-46DOF (NLF-L + SpinePose-L + BioAMASS OpenSim).";
+      "All clinical ONNX models ready locally (v2.0 → v5.1). Starting on v1.0 Lite — step up anytime.";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("v5_1_fusion_bioskel");
   } else if (nlfAvail && bioAvail) {
     startStatusEl.textContent =
-      "SOTA Clinical ONNX ready: v5.0 NLF-L + BioSKEL-46DOF (BioAMASS OpenSim).";
+      "NLF-L + BioSKEL-46DOF ONNX ready locally (v3.0 / v5.0). Starting on v1.0 Lite — step up anytime.";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("v5_0_bioskel");
   } else if (nlfAvail && spAvail) {
     startStatusEl.textContent =
-      "SOTA Clinical ONNX ready: v4.0 FusionNLF View-Aware (NLF-L + SpinePose-L).";
+      "NLF-L + SpinePose-L ONNX ready locally (v2.0 → v4.0). Starting on v1.0 Lite — step up anytime.";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("v4_0_fusion_va");
   } else if (nlfAvail) {
-    startStatusEl.textContent = "SOTA Clinical ONNX ready: v3.0 NLF-L (117 optical-mocap markers).";
+    startStatusEl.textContent =
+      "NLF-L ONNX ready locally (v3.0). Starting on v1.0 Lite — step up anytime.";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("v3_0_nlf");
   } else if (spAvail) {
-    startStatusEl.textContent = "DFKI SpinePose-L ONNX ready: v2.0 (37 SpineTrack + 9 vertebrae).";
+    startStatusEl.textContent =
+      "SpinePose-L ONNX ready locally (v2.0). Starting on v1.0 Lite — step up anytime.";
     startStatusEl.classList.remove("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("v2_0_spinepose");
   } else {
     startStatusEl.textContent =
-      "Large ONNX packs not cached on this host yet (v5.0 BioSKEL 2.2 MB is bundled). Import NLF/SpinePose .onnx files once in Settings (⚙) or run locally, or start with v1.0 MediaPipe.";
+      "Starting on v1.0 MediaPipe Lite (5 MB). Import NLF/SpinePose .onnx packs in Settings (⚙) or run locally to test v2.0 → v5.1.";
     startStatusEl.classList.add("warn");
-    if (autoSelectOnFirstLoad) setEngineSelectValue("v1_0_mp_heavy");
   }
+  if (autoSelectOnFirstLoad) setEngineSelectValue("v1_0_mp_lite");
 }
 
 function setEngineSelectValue(id: ClinicalEngineId): void {
