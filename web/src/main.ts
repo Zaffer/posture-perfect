@@ -193,8 +193,8 @@ async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<vo
     startStatusEl.classList.remove("warn");
   } else {
     startStatusEl.textContent =
-      "Starting on v1.0 MediaPipe Lite (5 MB). Import NLF/SpinePose .onnx packs in Settings (⚙) or run locally to test v2.0 → v5.1.";
-    startStatusEl.classList.add("warn");
+      "v1.0 MediaPipe + v2.0 DFKI SpinePose-L auto-download from CDN/Hugging Face. For v3.0–v5.1 (NLF-L), run locally or import/host nlf_l_clinical_117_fp16.onnx in Settings (⚙).";
+    startStatusEl.classList.remove("warn");
   }
   if (autoSelectOnFirstLoad) setEngineSelectValue("v1_0_mp_lite");
 }

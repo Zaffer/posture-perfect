@@ -16,6 +16,7 @@ export interface ModelSpec {
   filename: string;
   label: string;
   approxMb: number;
+  fallbackUrl?: string;
 }
 
 export const CLINICAL_MODELS: Record<ModelSpec["id"], ModelSpec> = {
@@ -28,14 +29,18 @@ export const CLINICAL_MODELS: Record<ModelSpec["id"], ModelSpec> = {
   spinepose: {
     id: "spinepose",
     filename: "spinepose_l_fp16.onnx",
-    label: "DFKI SpinePose-L 2.1 (FP16)",
+    label: "DFKI SpinePose-L 2.1",
     approxMb: 57,
+    fallbackUrl:
+      "https://huggingface.co/dfki-av/spinepose/resolve/main/spinepose-l_32xb256-10e_simspine-256x192.onnx",
   },
   spinepose_lifter: {
     id: "spinepose_lifter",
     filename: "spinepose_lifter_fp16.onnx",
-    label: "SpinePose 3D Lifter (FP16)",
+    label: "SpinePose 3D Lifter",
     approxMb: 5,
+    fallbackUrl:
+      "https://huggingface.co/dfki-av/spinepose/resolve/main/simspine/3d/onnx/spinepose_lifter_8xb256-90e_simspine-37x2.onnx",
   },
   bioskel: {
     id: "bioskel",
@@ -173,24 +178,40 @@ export async function loadModelBytes(
     return cached;
   }
 
-  // 2. Fetch from configured base URL with streaming progress
-  const url = `${getModelBaseUrl()}${spec.filename}`;
-  onProgress?.(`Downloading ${spec.label} (~${spec.approxMb} MB)...`, 0);
-  const resp = await fetch(url);
-  if (!resp.ok) {
-    throw new Error(
-      `Model file "${spec.filename}" not found at ${url} (HTTP ${resp.status}). ` +
-        `Export locally with "python scripts/export_web_models.py", set a Model CDN URL, ` +
-        `or import the .onnx file once in Clinical Settings -> Local ONNX Model Pack.`
+  // 2. Fetch from configured base URL, falling back to official upstream Hugging Face ONNX if available
+  const primaryUrl = `${getModelBaseUrl()}${spec.filename}`;
+  const candidateUrls = spec.fallbackUrl ? [primaryUrl, spec.fallbackUrl] : [primaryUrl];
+
+  let resp: Response | null = null;
+  let activeUrl = primaryUrl;
+  let lastStatus = 0;
+
+  for (const url of candidateUrls) {
+    activeUrl = url;
+    const isFallback = url === spec.fallbackUrl;
+    onProgress?.(
+      isFallback
+        ? `Downloading ${spec.label} from official Hugging Face CDN...`
+        : `Downloading ${spec.label} (~${spec.approxMb} MB)...`,
+      0
     );
+    try {
+      const r = await fetch(url);
+      const ct = r.headers.get("content-type") ?? "";
+      if (r.ok && !ct.includes("text/html")) {
+        resp = r;
+        break;
+      }
+      lastStatus = r.status;
+    } catch {
+      lastStatus = 0;
+    }
   }
 
-  // Guard against SPA HTML fallback returning 200 OK text/html
-  const ct = resp.headers.get("content-type") ?? "";
-  if (ct.includes("text/html")) {
+  if (!resp) {
     throw new Error(
-      `Model "${spec.filename}" is not hosted at ${url}. ` +
-        `Run locally with "bun run dev" / "bun run preview", set a Model CDN URL, ` +
+      `Model file "${spec.filename}" not found at ${activeUrl}${lastStatus ? ` (HTTP ${lastStatus})` : ""}. ` +
+        `Export locally with "python scripts/export_web_models.py", set a Hugging Face Model Base URL, ` +
         `or import the .onnx file once in Clinical Settings -> Local ONNX Model Pack.`
     );
   }
