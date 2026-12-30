@@ -1,33 +1,5 @@
-import type { BoneRegion, PostureMetrics, PostureSkeleton3D, Vec2, Vec3 } from "../engine/types";
-import { projectPoint } from "../engine/types";
-import { NEUTRAL_SAGITTAL_OFFSET_M } from "../engine/spineSolver";
-
-export interface ARRenderOptions {
-  showRibs: boolean;
-  showScapulae: boolean;
-  showPlumb: boolean;
-  showLabels: boolean;
-  showGhost: boolean;
-  heatmap: boolean;
-}
-
-const REGION_COLOR: Record<BoneRegion, string> = {
-  sacrum: "#cbd5e1",
-  lumbar: "#38bdf8",
-  thoracic: "#a855f7",
-  cervical: "#10b981",
-  ribcage: "rgba(226, 232, 240, 0.72)",
-  shoulder: "#fbbf24",
-  pelvis: "rgba(226, 232, 240, 0.85)",
-  head: "rgba(241, 245, 249, 0.85)",
-  limb: "rgba(226, 232, 240, 0.9)",
-};
-
-function heatColor(errM: number): string {
-  if (errM < 0.025) return "#22c55e";
-  if (errM < 0.065) return "#f59e0b";
-  return "#ef4444";
-}
+import type { PostureMetrics, PostureSkeleton3D, Vec2, Vec3 } from "../engine/types";
+import { vertebraAxes, type Alignment, type OverlayOptions } from "./overlay";
 
 function drawPolyline(ctx: CanvasRenderingContext2D, pts: Vec2[], closed = false): void {
   if (pts.length < 2) return;
@@ -135,191 +107,275 @@ function drawCorrectionArrow(
   ctx.restore();
 }
 
-export function renderAROverlay(
+/** Shared screen-space guides for camera and orbit. Widths stay legible while zooming. */
+export function drawGuides(
   ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  bgCanvas: HTMLCanvasElement | null,
   skel: PostureSkeleton3D,
-  opts: ARRenderOptions
+  opts: OverlayOptions,
+  heat: Alignment,
+  proj: (p: Vec3) => Vec2,
+  wireframe: boolean
 ): void {
+  const { width: w, height: h } = ctx.canvas;
+  const scale = Math.max(0.8, Math.min(w, h) / 540);
+  const { centers, target: ghost3d, colors } = heat;
+  const spine = centers.map(proj);
+  const joints = skel.joints3d;
+  const dark = "rgba(3, 12, 23, .84)";
+  const mint = "#55f2ce";
+  const ice = "#e1f2ff";
   ctx.save();
-  ctx.clearRect(0, 0, w, h);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
 
-  if (bgCanvas) {
-    ctx.drawImage(bgCanvas, 0, 0, w, h);
-  } else {
-    // Clean clinical slate backdrop in Demo mode
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, "#0b1426");
-    grad.addColorStop(1, "#060b16");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-  }
-
-  if (!skel.valid) {
-    ctx.restore();
-    return;
-  }
-
-  const intr = skel.intrinsics;
-  const proj = (p: Vec3): Vec2 => projectPoint(intr, p);
-
-  // Compute Ideal Neutral Ghost Spine anchored at S1
-  const s1 = skel.vertebrae[0].pos;
-  const c1 = skel.vertebrae[skel.vertebrae.length - 1].pos;
-  const t6 = skel.vertebrae[12];
-  let sf: Vec3 = [t6.rot[0][2], 0, t6.rot[2][2]];
-  const nf = Math.hypot(sf[0], sf[2]);
-  sf = nf > 1e-5 ? [sf[0] / nf, 0, sf[2] / nf] : [0, 0, -1];
-  const spineH = Math.max(s1[1] - c1[1], 0.42);
-  const ghost3d: Vec3[] = skel.vertebrae.map((_, i) => {
-    const frac = i / Math.max(skel.vertebrae.length - 1, 1);
-    const sOff = NEUTRAL_SAGITTAL_OFFSET_M[i] ?? 0;
-    return [s1[0] + sf[0] * sOff, s1[1] - frac * spineH, s1[2] + sf[2] * sOff];
-  });
-
-  // 1. Translucent Scapulae
-  if (opts.showScapulae) {
-    for (const poly of Object.values(skel.scapulaPolys3d)) {
-      const p2 = poly.map(proj);
-      ctx.fillStyle = "rgba(251, 191, 36, 0.24)";
-      ctx.strokeStyle = "rgba(251, 191, 36, 0.65)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(p2[0][0], p2[0][1]);
-      for (let i = 1; i < p2.length; i++) ctx.lineTo(p2[i][0], p2[i][1]);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+  function line(points: Vec2[], color: string, width: number, outline = false) {
+    if (outline) {
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = (width + Math.min(2.6, width * 1.4)) * scale;
+      drawPolyline(ctx, points);
     }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * scale;
+    drawPolyline(ctx, points);
   }
 
-  // 2. Translucent Thoracic Rib Cage (24 ribs)
-  if (opts.showRibs) {
-    ctx.strokeStyle = "rgba(220, 232, 245, 0.52)";
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-    for (const curve of skel.ribCurves3d) {
-      drawPolyline(ctx, curve.map(proj));
-    }
-  }
-
-  // 3. Pelvis Ring
-  if (skel.pelvisRing3d) {
-    ctx.strokeStyle = "rgba(226, 232, 240, 0.78)";
-    ctx.lineWidth = 2.5;
-    drawPolyline(ctx, skel.pelvisRing3d.map(proj));
-  }
-
-  // 4. Clinical Vertical Plumb Line (S1 upward)
-  if (opts.showPlumb) {
-    const bot = proj(s1);
-    const top = proj([s1[0], c1[1] - 0.06, s1[2]]);
-    ctx.save();
-    ctx.strokeStyle = "rgba(16, 185, 129, 0.78)";
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([7, 6]);
+  function joint([x, y]: Vec2, color: string, radius: number) {
     ctx.beginPath();
-    ctx.moveTo(bot[0], bot[1]);
-    ctx.lineTo(top[0], top[1]);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // 5. Phase II Target Ghost Neutral Spine (rendered below vertebrae; large correction arrows drawn on top in step 8)
-  if (opts.showGhost) {
-    const g2 = ghost3d.map(proj);
-    ctx.save();
-    ctx.strokeStyle = "rgba(16, 185, 129, 0.48)";
-    ctx.lineWidth = 9;
-    ctx.lineCap = "round";
-    drawPolyline(ctx, g2);
-    ctx.strokeStyle = "rgba(167, 243, 208, 0.9)";
-    ctx.lineWidth = 2.4;
-    drawPolyline(ctx, g2);
-    ctx.restore();
-  }
-
-  // 6. Major Bones (Clavicles, Sternum, Limbs) & Skull
-  for (const [name, bone] of Object.entries(skel.bones)) {
-    if (name === "skull") {
-      const c = proj(bone.pos);
-      const edge = proj([bone.pos[0] + bone.rad, bone.pos[1], bone.pos[2]]);
-      const rPx = Math.min(Math.max(Math.abs(edge[0] - c[0]), 14), 80);
-      ctx.strokeStyle = "rgba(226, 232, 240, 0.72)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(c[0], c[1], rPx * 0.88, rPx * 1.06, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      continue;
-    }
-    if (!bone.end) continue;
-    const p0 = proj(bone.pos);
-    const p1 = proj(bone.end);
-    const lw = name === "sternum" || name.includes("femur") ? 4 : 3;
-    ctx.strokeStyle = "rgba(7, 13, 25, 0.75)";
-    ctx.lineWidth = lw + 3;
-    ctx.lineCap = "round";
-    drawPolyline(ctx, [p0, p1]);
-    ctx.strokeStyle = REGION_COLOR[bone.region];
-    ctx.lineWidth = lw;
-    drawPolyline(ctx, [p0, p1]);
-
-    ctx.fillStyle = "#f8fafc";
-    ctx.beginPath();
-    ctx.arc(p0[0], p0[1], 3.5, 0, Math.PI * 2);
-    ctx.arc(p1[0], p1[1], 3.5, 0, Math.PI * 2);
+    ctx.arc(x, y, radius * scale, 0, Math.PI * 2);
+    ctx.fillStyle = dark;
     ctx.fill();
+    ctx.lineWidth = 2 * scale;
+    ctx.strokeStyle = color;
+    ctx.stroke();
   }
 
-  // 7. All 25 Oriented Vertebrae (S1 -> L5..L1 -> T12..T1 -> C7..C1)
-  const centers2 = skel.vertebrae.map((v) => proj(v.pos));
-  ctx.strokeStyle = "rgba(7, 13, 25, 0.8)";
-  ctx.lineWidth = 6;
-  drawPolyline(ctx, centers2);
-  ctx.strokeStyle = "rgba(248, 250, 252, 0.9)";
-  ctx.lineWidth = 2;
-  drawPolyline(ctx, centers2);
+  if (opts.showPlumb) {
+    const base = centers[0];
+    ctx.setLineDash([6 * scale, 6 * scale]);
+    line([proj(base), proj([base[0], centers[24][1] - 0.12, base[2]])], mint, 1.4, true);
+    ctx.setLineDash([]);
+  }
+  if (opts.showGhost) {
+    const target = ghost3d.map(proj);
+    line(target, "rgba(16,185,129,.42)", 9);
+    line(target, "#a7f3d0", 2);
+  }
 
-  for (let i = 0; i < skel.vertebrae.length; i++) {
-    const v = skel.vertebrae[i];
-    const g = ghost3d[i];
-    const errM = Math.hypot(v.pos[0] - g[0], v.pos[1] - g[1], v.pos[2] - g[2]);
-    const col = opts.heatmap ? heatColor(errM) : REGION_COLOR[v.region];
+  if (wireframe) {
+    const both = opts.style === "both";
+    const midpoint = (a: Vec3, b: Vec3) => a.map((v, k) => (v + b[k]) / 2) as Vec3;
+    const shoulders = midpoint(joints.left_shoulder, joints.right_shoulder);
+    const hip = skel.bones.pelvis.pos;
 
-    const hw = v.rad * 0.95;
-    const rAxis: Vec3 = [v.rot[0][0], v.rot[1][0], v.rot[2][0]];
-    const pL = proj([v.pos[0] - hw * rAxis[0], v.pos[1] - hw * rAxis[1], v.pos[2] - hw * rAxis[2]]);
-    const pR = proj([v.pos[0] + hw * rAxis[0], v.pos[1] + hw * rAxis[1], v.pos[2] + hw * rAxis[2]]);
+    // A faint torso outline makes shoulder-to-pelvis shear easy to follow.
+    if (!both && skel.hipsVisible) {
+      const frame = [joints.left_shoulder, joints.left_hip, joints.right_hip, joints.right_shoulder].map(proj);
+      line([...frame, frame[0]], "rgba(126,232,245,.56)", 1.1);
+      ctx.fillStyle = "rgba(54,207,229,.075)";
+      ctx.fill();
+    }
+    if (!both && opts.showRibs) {
+      skel.ribCurves3d.forEach((curve, i) => {
+        // Left/right rib pairs start at T12 and run up to T1.
+        const anchor = centers[6 + Math.floor(i / 2)];
+        const points = curve.map((p) => proj(p.map((v, k) => v - curve[0][k] + anchor[k]) as Vec3));
+        line(points, "rgba(218,239,255,.45)", 1);
+      });
+    }
+    if (!both && opts.showScapulae) {
+      for (const poly of Object.values(skel.scapulaPolys3d)) {
+        line([...poly, poly[0]].map(proj), (opts.heatmap && heat.shoulder) || mint, 1.4, true);
+      }
+    }
+    for (const bone of Object.values(skel.bones)) {
+      if (bone.region !== "limb" || !bone.end) continue;
+      line([proj(bone.pos), proj(bone.end)], ice, both ? 1.4 : 2.3, true);
+    }
+    for (const bone of Object.values(skel.bones)) {
+      if (bone.region === "limb" && bone.end) joint(proj(bone.end), ice, 3.2);
+    }
 
-    ctx.strokeStyle = "rgba(7, 13, 25, 0.85)";
-    ctx.lineWidth = 6.5;
-    drawPolyline(ctx, [pL, pR]);
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 4;
-    drawPolyline(ctx, [pL, pR]);
+    const badges: Array<{ x: number; y: number; color: string; text: string; left?: boolean }> = [];
+    const obstacles = [...spine, ...Object.values(joints).map(proj)];
+    function axis(a: Vec3, b: Vec3, key: keyof Alignment["angles"], label: string) {
+      const color = (opts.heatmap && heat[key]) || (key === "head" ? ice : mint);
+      const pa = proj(a),
+        pb = proj(b);
+      const center = midpoint(a, b);
+      const [x, y] = proj(center);
+      const angle = heat.angles[key];
+      if (opts.showLevels && angle !== null) {
+        // Project a truly level pair. A screen-horizontal line would give
+        // misleading cues when the observer orbits off axis.
+        const level = (p: Vec3): Vec2 => proj([p[0], center[1], p[2]]);
+        const extend = ([px, py]: Vec2): Vec2 => [px + (px - x) * 0.16, py + (py - y) * 0.16];
+        ctx.setLineDash([4 * scale, 4 * scale]);
+        line([extend(level(a)), extend(level(b))], "#c7dcf3", 1, true);
+        ctx.setLineDash([]);
+        const high = Math.abs(angle) >= 0.5 ? (angle > 0 ? " L↑" : " R↑") : "";
+        const edge = key === "head" && joints.nose ? proj(joints.nose)[0] : x;
+        badges.push({
+          x: Math.max(pa[0], pb[0], edge),
+          y,
+          color,
+          text: `${label} ${Math.abs(angle).toFixed(1)}°${high}`,
+        });
+      }
+      line([pa, pb], color, 2.8, true);
+      joint(pa, color, 4);
+      joint(pb, color, 4);
+    }
+    line([spine[18], proj(shoulders)], ice, 2, true);
+    axis(joints.left_shoulder, joints.right_shoulder, "shoulder", "Shoulders");
+    if (skel.hipsVisible) {
+      line([spine[0], proj(hip)], ice, 2, true);
+      axis(joints.left_hip, joints.right_hip, "pelvis", "Hips");
+    }
+    if (joints.left_ear && joints.right_ear) {
+      const center = midpoint(joints.left_ear, joints.right_ear);
+      line([spine[24], proj(center)], ice, 2, true);
+      if (joints.nose) {
+        const nose = proj(joints.nose);
+        line([proj(center), nose], ice, 1.8, true);
+        joint(nose, ice, 2.7);
+      }
+      axis(joints.left_ear, joints.right_ear, "head", "Head");
+    } else {
+      line([spine[24], proj(skel.bones.skull.pos)], ice, 2, true);
+      joint(proj(skel.bones.skull.pos), ice, 5);
+    }
 
-    const fAxis: Vec3 = [v.rot[0][2], v.rot[1][2], v.rot[2][2]];
-    const pSp = proj([
-      v.pos[0] - v.rad * 1.15 * fAxis[0],
-      v.pos[1] - v.rad * 1.15 * fAxis[1],
-      v.pos[2] - v.rad * 1.15 * fAxis[2],
-    ]);
-    ctx.strokeStyle = "#f8fafc";
-    ctx.lineWidth = 1.8;
-    drawPolyline(ctx, [centers2[i], pSp]);
+    const major = [0, 3, 6, 12, 18, 24];
+    const spineColor = (i: number) => (opts.heatmap ? colors[i] : "#62d6ff");
+    const spineWidth = opts.showRotation ? 2.5 : 4;
+    line(spine, dark, spineWidth + 2.6);
+    if (opts.showRotation) {
+      const length = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+      centers.forEach((center, i) => {
+        const v = skel.vertebrae[i];
+        const axes = vertebraAxes(center, heat.rotations[i], v.rad);
+        const left = proj(axes.left),
+          right = proj(axes.right),
+          rear = proj(axes.rear);
+        obstacles.push(left, right, rear);
+        const spacing = length(spine[i], spine[i === 0 ? 1 : i - 1]) / scale;
+        const weight = Math.min(major.includes(i) ? 2.6 : 1.75, Math.max(0.9, spacing * 0.3));
+        line([left, right], spineColor(i), weight, true);
+        // Keep posterior direction visible as the transverse bar foreshortens.
+        if (length(spine[i], rear) > scale) {
+          line([spine[i], rear], "#ffd587", weight, true);
+          ctx.beginPath();
+          ctx.arc(rear[0], rear[1], weight * 1.1 * scale, 0, Math.PI * 2);
+          ctx.fillStyle = "#ffd587";
+          ctx.fill();
+        }
+      });
+      if (heat.twist !== null) {
+        badges.push({
+          x: spine[6][0],
+          y: spine[6][1],
+          color: "#ffd587",
+          text: `Twist ${heat.twist.toFixed(1)}°`,
+          left: true,
+        });
+      }
+    }
+    // Keep the midline continuous even when axes project onto each other.
+    if (opts.heatmap) {
+      for (let i = 1; i < spine.length; i++) line([spine[i - 1], spine[i]], colors[i], spineWidth);
+    } else {
+      line(spine, spineColor(0), spineWidth);
+    }
+    for (const i of major) joint(spine[i], opts.heatmap ? colors[i] : ice, opts.showRotation ? 2.6 : 3.5);
 
-    if (opts.showLabels && (v.name === "S1" || v.name === "L3" || v.name === "T12" || v.name === "T6" || v.name === "C7" || v.name === "C1")) {
-      ctx.font = "600 11px Inter, system-ui, sans-serif";
-      ctx.fillStyle = "rgba(7, 13, 25, 0.85)";
-      ctx.fillText(v.name, centers2[i][0] + 11, centers2[i][1] + 5);
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillText(v.name, centers2[i][0] + 10, centers2[i][1] + 4);
+    // Readouts follow the landmarks. Avoid stacking text over compressed
+    // landmarks in a top view or on a small split screen.
+    const badgeScale = Math.max(0.85, Math.min(w, h) / 480);
+    ctx.font = `600 ${12 * badgeScale}px system-ui`;
+    ctx.textBaseline = "middle";
+    const used: Array<{ x: number; y: number; width: number }> = [];
+    for (const { x, y, color, text, left } of badges) {
+      const bw = ctx.measureText(text).width + 15 * badgeScale;
+      const bh = 22 * badgeScale;
+      if (x < 0 || x > w || y < 0 || y > h) continue;
+      const gap = (left ? 52 : 16) * badgeScale;
+      const margin = 6 * badgeScale;
+      const preferred = left ? x - gap - bw : x + gap;
+      const bx = Math.max(4, Math.min(w - bw - 4, preferred));
+      // Try the same height first, then move the label clear of nearby T
+      // markers, limb joints and other readouts when the person bends.
+      const by = [0, -1, 1, -2, 2]
+        .map((row) => y + row * bh * 1.2)
+        .find((cy) => {
+          if (cy < bh / 2 || cy > h - bh / 2) return false;
+          if (
+            used.some(
+              (b) => Math.abs(b.y - cy) < bh + margin && b.x < bx + bw + margin && bx < b.x + b.width + margin
+            )
+          )
+            return false;
+          return !obstacles.some(
+            ([px, py]) => px > bx - margin && px < bx + bw + margin && Math.abs(py - cy) < bh / 2 + margin
+          );
+        });
+      if (by === undefined) continue;
+      used.push({ x: bx, y: by, width: bw });
+      if (left || by !== y) {
+        const edge = Math.min(Math.max(x, bx), bx + bw);
+        ctx.setLineDash([3 * scale, 4 * scale]);
+        line(
+          [
+            [edge, by],
+            [x, y],
+          ],
+          color,
+          1,
+          true
+        );
+        ctx.setLineDash([]);
+      }
+      ctx.beginPath();
+      ctx.roundRect(bx, by - bh / 2, bw, bh, 6 * badgeScale);
+      ctx.fillStyle = "#071727ed";
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = badgeScale * 0.9;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fillText(text, bx + 7 * badgeScale, by);
     }
   }
 
-  // 8. Multi-Region High-Visibility Correction Arrows (drawn on top of skeleton for instant clarity)
+  if (opts.showLabels) {
+    ctx.font = `600 ${12 * scale}px system-ui`;
+    ctx.textBaseline = "middle";
+    let lastY = -Infinity;
+    for (const i of [24, 18, 12, 6, 3, 0]) {
+      const [x, y] = spine[i];
+      if (Math.abs(y - lastY) < 17 * scale) continue;
+      lastY = y;
+      const sign = x + 68 * scale > w || (wireframe && i !== 6 && x > 68 * scale) ? -1 : 1;
+      const tx = x + sign * 36 * scale;
+      line(
+        [
+          [x, y],
+          [tx, y],
+        ],
+        ice,
+        0.9,
+        true
+      );
+      ctx.textAlign = sign === 1 ? "left" : "right";
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = 4 * scale;
+      ctx.strokeText(skel.vertebrae[i].name, tx + sign * 4 * scale, y);
+      ctx.fillStyle = ice;
+      ctx.fillText(skel.vertebrae[i].name, tx + sign * 4 * scale, y);
+    }
+    ctx.textAlign = "left";
+  }
+
+  // Draw correction arrows last so they stay visible over the model.
   if (opts.showGhost) {
     const spineTargets: Array<{ idx: number; name: string; minM: number }> = [
       { idx: 24, name: "Head", minM: 0.022 },
@@ -328,7 +384,7 @@ export function renderAROverlay(
       { idx: 3, name: "Lumbar L3", minM: 0.026 },
     ];
     for (const item of spineTargets) {
-      const live3 = skel.vertebrae[item.idx].pos;
+      const live3 = centers[item.idx];
       const tgt3 = ghost3d[item.idx];
       const distM = Math.hypot(tgt3[0] - live3[0], tgt3[1] - live3[1], tgt3[2] - live3[2]);
       if (distM > item.minM) {

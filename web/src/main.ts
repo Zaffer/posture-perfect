@@ -19,7 +19,8 @@ import {
   type PostureMetrics,
   type PostureSkeleton3D,
 } from "./engine/types";
-import { buildClinicalSnapshotCanvas, renderAROverlay } from "./render/arCanvas";
+import { buildClinicalSnapshotCanvas } from "./render/arCanvas";
+import { DEFAULT_OVERLAY, type OverlayOptions } from "./render/overlay";
 import { ClinicalThreeViewer } from "./render/threeViewer";
 import { ClinicalCapturesStudio } from "./ui/capturesPanel";
 import { DiagnosisExplorerModal, type DiagnosisKey } from "./ui/diagnosisModal";
@@ -57,16 +58,16 @@ const btnRecord = document.getElementById("btn-record") as HTMLButtonElement;
 const btnRecordLabel = document.getElementById("btn-record-label") as HTMLElement;
 const capBadge = document.getElementById("cap-badge") as HTMLElement;
 
-// Offscreen canvases: prepCanvas holds current 60 FPS video frame; inferCanvas snapshots it for async WebGPU inference
+// Keep the analyzed frame paired with its pose while the next frame is being estimated.
 const prepCanvas = document.createElement("canvas");
 const prepCtx = prepCanvas.getContext("2d", { willReadFrequently: false })!;
-const inferCanvas = document.createElement("canvas");
-const inferCtx = inferCanvas.getContext("2d", { willReadFrequently: false })!;
+let inferCanvas = document.createElement("canvas");
+let analyzedCanvas = document.createElement("canvas");
 
 const orchestrator = new ClinicalPoseOrchestrator();
 const poseFilter = new OneEuroPoseFilter();
 const solver = new SpineSplineSolver(175);
-const threeViewer = new ClinicalThreeViewer(threeContainer);
+const threeViewer = new ClinicalThreeViewer(threeContainer, document.querySelector("#atlas-preview")!);
 const diagnosisModal = new DiagnosisExplorerModal();
 
 function formatTimer(sec: number): string {
@@ -103,9 +104,10 @@ let activeVideoUrl: string | null = null;
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 let demoStartMs = performance.now();
 
-// Decoupled async inference state (keeps camera & AR/3D rendering at full 60 FPS!)
+// Async inference state. The orbit camera remains interactive between estimates.
 let inferenceBusy = false;
 let inferenceEpoch = 0;
+let frameRevision = 0;
 let lastInferenceStartMs = 0;
 let manualCapturePending = false;
 let lastSkeleton: PostureSkeleton3D | null = null;
@@ -114,14 +116,12 @@ let inferMsEma = 0;
 let inferHzEma = 0;
 let lastInferDoneMs = 0;
 
-const renderOpts = {
-  showRibs: true,
-  showScapulae: true,
-  showPlumb: true,
-  showLabels: true,
-  showGhost: false,
-  heatmap: false,
+const overlays: Record<OverlayOptions["style"], OverlayOptions> = {
+  skeleton: { ...DEFAULT_OVERLAY },
+  wireframe: { ...DEFAULT_OVERLAY, style: "wireframe", showRibs: false, showScapulae: false, showPlumb: true },
+  both: { ...DEFAULT_OVERLAY, style: "both", showPlumb: true },
 };
+let renderOpts = overlays.skeleton;
 
 // Initialize hardware capability badge & dedicated GPU card on load
 detectHardwareCapabilities().then((caps) => {
@@ -178,13 +178,20 @@ function getActiveCaptureCanvas(): HTMLCanvasElement {
   return viewMode === "3d" ? threeViewer.domElement : arCanvas;
 }
 
+function resetFrameTracking(): void {
+  frameRevision++;
+  lastSkeleton = null;
+  manualCapturePending = true;
+  poseFilter.reset();
+  orchestrator.resetTracking();
+}
+
 function stopCurrentSource(): void {
   if (capturesStudio.isRecording) {
     capturesStudio.toggleRecording(getActiveCaptureCanvas(), lastMetrics, autoDownloadCaptures);
   }
   inferenceEpoch++;
   inferenceBusy = false;
-  lastSkeleton = null;
   lastMetrics = null;
   if (activeStream) {
     activeStream.getTracks().forEach((t) => t.stop());
@@ -198,14 +205,14 @@ function stopCurrentSource(): void {
   videoEl.srcObject = null;
   videoEl.removeAttribute("src");
   sourceMode = "idle";
-  poseFilter.reset();
-  orchestrator.resetTracking();
+  resetFrameTracking();
 }
 
 async function ensureEngineLoaded(engineId: ClinicalEngineId): Promise<boolean> {
   inferenceEpoch++;
   inferenceBusy = false;
   lastSkeleton = null;
+  manualCapturePending = true;
   poseFilter.reset();
   setLoading(true, `Initializing ${engineId}...`, 2);
   try {
@@ -335,7 +342,7 @@ function startDemoMode(): void {
   sourceMode = "demo";
   document.getElementById("val-model")!.textContent = "Interactive 3D Demo";
   startOverlay.classList.add("hidden");
-  setViewMode("split");
+  setViewMode(window.innerWidth > window.innerHeight ? "split" : "3d");
 }
 
 function setViewMode(mode: ViewMode): void {
@@ -467,7 +474,7 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
       : "--";
 
   if (sourceMode === "demo") {
-    document.getElementById("val-fps")!.textContent = "60 fps";
+    document.getElementById("val-fps")!.textContent = "Simulated pose";
   } else if (inferMsEma > 0) {
     const hzTxt = inferHzEma >= 10 ? `${Math.round(inferHzEma)}Hz` : `${inferHzEma.toFixed(1)}Hz`;
     document.getElementById("val-fps")!.textContent = `${hzTxt} · ${Math.round(inferMsEma)}ms`;
@@ -512,6 +519,7 @@ function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
 /** Non-blocking async clinical inference step decoupled from the 60 FPS video/AR display loop. */
 async function runAsyncInference(intr: CameraIntrinsics, nowMs: number): Promise<void> {
   const epoch = inferenceEpoch;
+  const revision = frameRevision;
   inferenceBusy = true;
   lastInferenceStartMs = nowMs;
 
@@ -519,11 +527,11 @@ async function runAsyncInference(intr: CameraIntrinsics, nowMs: number): Promise
     inferCanvas.width = prepCanvas.width;
     inferCanvas.height = prepCanvas.height;
   }
-  inferCtx.drawImage(prepCanvas, 0, 0);
+  inferCanvas.getContext("2d")!.drawImage(prepCanvas, 0, 0);
 
   try {
     const raw = await orchestrator.estimate(inferCanvas, nowMs, intr);
-    if (epoch !== inferenceEpoch) return;
+    if (epoch !== inferenceEpoch || revision !== frameRevision) return;
 
     const doneMs = performance.now();
     if (raw.inferenceMs > 0) {
@@ -538,9 +546,9 @@ async function runAsyncInference(intr: CameraIntrinsics, nowMs: number): Promise
     const filt = poseFilter.apply(raw, doneMs / 1000);
     const skel = solver.solve(filt, intr);
     const metrics = computePostureMetrics(skel);
+    [analyzedCanvas, inferCanvas] = [inferCanvas, analyzedCanvas];
     lastSkeleton = skel;
 
-    if (viewMode !== "ar") threeViewer.update(skel, renderOpts);
     updateClinicalUI(metrics, skel.hipsVisible);
   } catch (err) {
     console.error("[PosturePerfect] Inference error:", err);
@@ -566,10 +574,7 @@ function shouldTriggerInference(nowMs: number): boolean {
 function tick(nowMs: number): void {
   requestAnimationFrame(tick);
 
-  if (sourceMode === "idle") {
-    threeViewer.render();
-    return;
-  }
+  if (sourceMode === "idle") return;
 
   if (sourceMode === "demo") {
     const w = 720;
@@ -579,14 +584,13 @@ function tick(nowMs: number): void {
       arCanvas.height = h;
     }
     stageEl.classList.add("ar-portrait");
-    const intr = makePortraitAwareIntrinsics(w, h, 72);
+    const intr = makePortraitAwareIntrinsics(w, h, 53);
+    intr.cy = h * 0.385;
     const est = generateSyntheticDemoEstimate((nowMs - demoStartMs) / 1000, intr);
     const skel = solver.solve(est, intr);
     const metrics = computePostureMetrics(skel);
 
-    if (viewMode !== "3d") renderAROverlay(arCtx, w, h, null, skel, renderOpts);
-    if (viewMode !== "ar") threeViewer.update(skel, renderOpts);
-    threeViewer.render();
+    threeViewer.render(skel, renderOpts, viewMode !== "3d" ? arCtx : null, null, viewMode !== "ar");
     updateClinicalUI(metrics, true);
     return;
   }
@@ -605,25 +609,16 @@ function tick(nowMs: number): void {
         void runAsyncInference(intr, nowMs);
       }
 
-      if (viewMode !== "3d") {
-        const skelToDraw: PostureSkeleton3D =
-          lastSkeleton ?? {
-            valid: false,
-            hipsVisible: false,
-            vertebrae: [],
-            bones: {},
-            ribCurves3d: [],
-            scapulaPolys3d: {},
-            pelvisRing3d: null,
-            joints3d: {},
-            intrinsics: intr,
-          };
-        renderAROverlay(arCtx, w, h, prepCanvas, skelToDraw, renderOpts);
-      }
+      const matched = analyzedCanvas.width === w && analyzedCanvas.height === h && lastSkeleton?.valid;
+      threeViewer.render(
+        matched ? lastSkeleton : null,
+        renderOpts,
+        viewMode !== "3d" ? arCtx : null,
+        matched ? analyzedCanvas : prepCanvas,
+        viewMode !== "ar"
+      );
     }
   }
-
-  threeViewer.render();
 }
 
 // ============================================================================
@@ -643,15 +638,11 @@ const iconFsEnter = document.getElementById("icon-fs-enter")!;
 const iconFsExit = document.getElementById("icon-fs-exit")!;
 
 function updateDockClearance(): void {
-  const diagOpen = appEl.classList.contains("diag-open");
-  const optsOpen = appEl.classList.contains("options-open");
-  let px = 82;
-  if (diagOpen && optsOpen) px = 278;
-  else if (diagOpen) px = 224;
-  else if (optsOpen) px = 148;
-  document.documentElement.style.setProperty("--dock-clearance", `${px}px`);
+  const dock = document.getElementById("clinical-dock")!;
+  document.documentElement.style.setProperty("--dock-clearance", `${dock.offsetHeight}px`);
   requestAnimationFrame(() => threeViewer.resize());
 }
+new ResizeObserver(updateDockClearance).observe(document.getElementById("clinical-dock")!);
 
 function setDiagnosisOpen(on: boolean): void {
   appEl.classList.toggle("diag-open", on);
@@ -821,8 +812,7 @@ document.getElementById("btn-flip-cam")!.addEventListener("click", () => {
 
 document.getElementById("btn-rotate")!.addEventListener("click", () => {
   rotateDeg = (rotateDeg + 90) % 360;
-  poseFilter.reset();
-  orchestrator.resetTracking();
+  resetFrameTracking();
 });
 
 document.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
@@ -837,12 +827,15 @@ const btnGhost = document.getElementById("btn-ghost")!;
 btnGhost.addEventListener("click", () => {
   renderOpts.showGhost = !renderOpts.showGhost;
   btnGhost.classList.toggle("active-ghost", renderOpts.showGhost);
+  btnGhost.setAttribute("aria-pressed", String(renderOpts.showGhost));
 });
 
 const btnHeat = document.getElementById("btn-heat")!;
 btnHeat.addEventListener("click", () => {
   renderOpts.heatmap = !renderOpts.heatmap;
   btnHeat.classList.toggle("active-heat", renderOpts.heatmap);
+  btnHeat.setAttribute("aria-pressed", String(renderOpts.heatmap));
+  document.getElementById("heat-legend")!.hidden = !renderOpts.heatmap;
 });
 
 type LayerKey = "ribs" | "scap" | "plumb" | "labels";
@@ -878,6 +871,40 @@ document.querySelectorAll<HTMLButtonElement>(".layer-chip").forEach((chip) => {
   });
 });
 
+const styles = document.querySelectorAll<HTMLButtonElement>("[data-style]");
+const rotationBtn = document.getElementById("btn-rotation")!;
+const levelsBtn = document.getElementById("btn-levels")!;
+
+function syncGuides() {
+  document.getElementById("guide-controls")!.hidden = renderOpts.style === "skeleton";
+  document.getElementById("rear-key")!.hidden = !renderOpts.showRotation;
+  rotationBtn.setAttribute("aria-pressed", String(renderOpts.showRotation));
+  levelsBtn.setAttribute("aria-pressed", String(renderOpts.showLevels));
+}
+
+rotationBtn.addEventListener("click", () => {
+  renderOpts.showRotation = !renderOpts.showRotation;
+  syncGuides();
+});
+levelsBtn.addEventListener("click", () => {
+  renderOpts.showLevels = !renderOpts.showLevels;
+  syncGuides();
+});
+styles.forEach((button) => {
+  button.addEventListener("click", () => {
+    const next = overlays[button.dataset.style as OverlayOptions["style"]];
+    next.heatmap = renderOpts.heatmap;
+    next.showGhost = renderOpts.showGhost;
+    renderOpts = next;
+    styles.forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
+    syncGuides();
+    setLayerVisible("ribs", next.showRibs);
+    setLayerVisible("scap", next.showScapulae);
+    setLayerVisible("labels", next.showLabels);
+    setLayerVisible("plumb", next.showPlumb);
+  });
+});
+
 // Settings Sheet
 document.getElementById("btn-settings")!.addEventListener("click", () => {
   settingsSheet.classList.remove("hidden");
@@ -894,6 +921,7 @@ settingsSheet.addEventListener("click", (ev) => {
   const val = Number((ev.target as HTMLInputElement).value) || 175;
   solver.setHeightCm(val);
   orchestrator.setHeightCm(val);
+  resetFrameTracking();
 });
 
 (document.getElementById("settings-model") as HTMLSelectElement).addEventListener("change", (ev) => {
@@ -925,13 +953,11 @@ document.getElementById("btn-clear-models")!.addEventListener("click", async () 
 
 (document.getElementById("chk-portrait-fill") as HTMLInputElement).addEventListener("change", (ev) => {
   portraitFill = (ev.target as HTMLInputElement).checked;
-  poseFilter.reset();
-  orchestrator.resetTracking();
+  resetFrameTracking();
 });
 (document.getElementById("chk-mirror") as HTMLInputElement).addEventListener("change", (ev) => {
   mirrorVideo = (ev.target as HTMLInputElement).checked;
-  poseFilter.reset();
-  orchestrator.resetTracking();
+  resetFrameTracking();
 });
 (document.getElementById("chk-auto-dl") as HTMLInputElement).addEventListener("change", (ev) => {
   autoDownloadCaptures = (ev.target as HTMLInputElement).checked;
@@ -944,8 +970,7 @@ document.getElementById("btn-switch-source")!.addEventListener("click", () => {
 });
 
 window.addEventListener("orientationchange", () => {
-  poseFilter.reset();
-  orchestrator.resetTracking();
+  resetFrameTracking();
   setTimeout(() => threeViewer.resize(), 150);
 });
 

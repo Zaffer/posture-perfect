@@ -3,6 +3,14 @@ import type { PostureMetrics, PostureSkeleton3D, Vec3 } from "./types";
 const RAD2DEG = 180 / Math.PI;
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
+/** Positive when the subject's left landmark is higher in camera space. */
+export function levelTilt(left?: Vec3, right?: Vec3): number | null {
+  if (!left || !right) return null;
+  const span = Math.hypot(left[0] - right[0], left[2] - right[2]);
+  if (Math.hypot(span, left[1] - right[1]) < 0.01) return null;
+  return Math.atan2(right[1] - left[1], Math.max(span, 1e-4)) * RAD2DEG;
+}
+
 function signedSagittalAngle(a: [number, number], b: [number, number]): number {
   const n1 = Math.hypot(a[0], a[1]);
   const n2 = Math.hypot(b[0], b[1]);
@@ -99,29 +107,9 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
   // (negative OpenSim pelvis_tilt = positive clinical anterior pelvic tilt; 49% lower MAE under noise)
   const pelvicTiltDeg = skel.bioSkel ? -skel.bioSkel.pelvisTiltDeg : analyticalPelvicTiltDeg;
 
-  let shoulderObliquityDeg: number | null = null;
-  if (j3.left_shoulder && j3.right_shoulder) {
-    const dx = j3.left_shoulder[0] - j3.right_shoulder[0];
-    const dy = j3.left_shoulder[1] - j3.right_shoulder[1];
-    const dz = j3.left_shoulder[2] - j3.right_shoulder[2];
-    shoulderObliquityDeg = Math.atan2(-dy, Math.max(Math.hypot(dx, dz), 1e-4)) * RAD2DEG;
-  }
-
-  let hipObliquityDeg: number | null = null;
-  if (j3.left_hip && j3.right_hip) {
-    const dx = j3.left_hip[0] - j3.right_hip[0];
-    const dy = j3.left_hip[1] - j3.right_hip[1];
-    const dz = j3.left_hip[2] - j3.right_hip[2];
-    hipObliquityDeg = Math.atan2(-dy, Math.max(Math.hypot(dx, dz), 1e-4)) * RAD2DEG;
-  }
-
-  let headTiltDeg: number | null = null;
-  if (j3.left_ear && j3.right_ear) {
-    const dx = j3.left_ear[0] - j3.right_ear[0];
-    const dy = j3.left_ear[1] - j3.right_ear[1];
-    const dz = j3.left_ear[2] - j3.right_ear[2];
-    headTiltDeg = Math.atan2(-dy, Math.max(Math.hypot(dx, dz), 1e-4)) * RAD2DEG;
-  }
+  const shoulderObliquityDeg = levelTilt(j3.left_shoulder, j3.right_shoulder);
+  const hipObliquityDeg = skel.hipsVisible ? levelTilt(j3.left_hip, j3.right_hip) : null;
+  const headTiltDeg = levelTilt(j3.left_ear, j3.right_ear);
 
   const flags: string[] = [];
   const cues: string[] = [];

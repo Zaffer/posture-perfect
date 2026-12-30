@@ -1155,13 +1155,11 @@ button {
     font-size: 12.5px;
   }
 
-  #app.options-open .analysis-pills {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
+  #app.options-open .analysis-pills button {
+    flex: 1;
   }
 
-  #app.options-open .pill-toggle {
+  #app.options-open .pill-toggle:not([aria-pressed="true"]) {
     background: var(--card-solid);
   }
 
@@ -1702,10 +1700,11 @@ button {
 .start-card {
   width: 100%;
   max-width: 410px;
-  background: #0f172a;
-  border: 1px solid var(--border);
+  min-width: 0;
+  background: #0c1829ed;
+  border: 1px solid #263c50;
   border-radius: 20px;
-  padding: 24px 20px;
+  padding: 26px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
@@ -1734,9 +1733,9 @@ button {
 }
 
 .start-card h1 {
-  font-size: 24px;
+  font-size: 30px;
   font-weight: 700;
-  letter-spacing: -0.4px;
+  letter-spacing: -1px;
 }
 
 .start-sub {
@@ -1841,7 +1840,7 @@ button {
 
 .privacy-note {
   font-size: 11px;
-  color: #64748b;
+  color: #9dafc3;
   text-align: center;
 }
 
@@ -2055,4 +2054,176 @@ button {
 .sheet-footer .ghost-btn,
 .sheet-footer .install-btn {
   width: 100%;
+}
+
+#three-container canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.overlay-row {
+  container-type: inline-size;
+  display: flex;
+  gap: 6px;
+}
+.overlay-row #btn-heat { height: auto; }
+.overlay-switch {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1.12fr 0.75fr;
+  border: 1px solid #34485a;
+  border-radius: 12px;
+  background: #081526e8;
+  padding: 3px;
+  gap: 4px;
+}
+.overlay-switch button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.overlay-switch [aria-pressed="true"] {
+  color: #7cf9dd;
+  border-color: #287973;
+  background: #104243;
+}
+.overlay-switch button:disabled { opacity: .45; cursor: default; }
+.overlay-switch svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+@container (max-width: 389px) {
+  .overlay-switch svg { display: none; }
+  .overlay-switch button { font-size: 12px; }
+}
+@container (max-width: 309px) {
+  #btn-heat svg { display: none; }
+  .overlay-switch { gap: 1px; }
+}
+
+#guide-controls:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border-radius: 10px;
+  padding: 3px 7px 3px 3px;
+  background: #081526e8;
+}
+#guide-controls button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #aab9cd;
+  font-size: 12px;
+  font-weight: 600;
+}
+#guide-controls [aria-pressed="true"] {
+  background: #173249;
+  border-color: #31516b;
+  color: #ceeeff;
+}
+#guide-controls [aria-pressed="false"] svg { opacity: 0.5; }
+#rear-key { color: #ffd587; font-size: 11px; text-align: center; }
+@media (max-width: 360px) {
+  #guide-controls button { padding: 6px 4px; gap: 3px; }
+  #guide-controls button svg { width: 16px; }
+}
+#heat-legend:not([hidden]) {
+  display: flex;
+  justify-content: space-evenly;
+  align-items: center;
+  font-size: 11px;
+  background: #081526e8;
+  padding: 6px;
+  border-radius: 8px;
+}
+#heat-legend span { display: flex; align-items: center; gap: 5px; }
+#heat-legend i { width: 8px; height: 8px; border-radius: 50%; background: #39e696; }
+#heat-legend span:nth-child(2) i { background: #ffb529; }
+#heat-legend span:nth-child(3) i { background: #ff5261; }
+
+.start-overlay {
+  flex-direction: row;
+  gap: clamp(8px, 3vw, 60px);
+  overflow: auto;
+  align-items: safe center;
+  background: radial-gradient(ellipse 48% 75% at 33% 44%, #163e50, #091727 65%, #060e1b);
+}
+#atlas-preview {
+  width: min(47vw, 74vh, 740px);
+  height: min(94vh, 61vw, 950px);
+  flex-shrink: 0;
+  mask-image: linear-gradient(black 82%, transparent);
+}
+.start-card .field select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.start-card .height-row input { min-width: 0; }
+.start-card .primary-btn { background: linear-gradient(110deg, #50e5c5, #42c8e6); }
+.privacy-note a { color: #a7cbd6; }
+#atlas-error { color: #ffb529; font-size: 13px; }
+
+@media (max-width: 820px) {
+  .start-overlay {
+    flex-direction: column;
+    justify-content: safe center;
+    background: radial-gradient(ellipse 90% 50% at 50% 15%, #163e50, #060e1b);
+    padding: 12px;
+    gap: 0;
+  }
+  #atlas-preview {
+    height: clamp(168px, 30dvh, 365px);
+    width: 100%;
+    margin-bottom: -16px;
+  }
+  .start-card { padding: 16px; gap: 10px; flex-shrink: 0; }
+  .start-card h1 { font-size: 24px; }
+  .start-card .ghost-btn { padding: 10px 5px; }
+  .start-sub { font-size: 13px; }
+}
+@media (max-width: 480px) {
+  .orbit-chips { gap: 4px; right: 8px; }
+  .chip { padding: 6px 8px; }
+  .control-row:has(#btn-analyze-now:not(.hidden)) .seg-btn svg { display: none; }
+}
+@media (max-width: 345px) {
+  .overlay-switch svg { display: none; }
+  .control-row:has(#btn-analyze-now:not(.hidden)) .pill-action,
+  .control-row:has(#btn-analyze-now:not(.hidden)) .pill-toggle { padding: 0 6px; }
+  .control-row:has(#btn-analyze-now:not(.hidden)) .analysis-pills svg { display: none; }
+}
+
+/* Leave the full orbit canvas clear of the floating mobile controls. */
+@media (orientation: portrait) {
+  .mode-3d #three-container {
+    margin-top: calc(78px + env(safe-area-inset-top, 0px));
+    height: max(30%, calc(100% - var(--dock-clearance) - 112px - env(safe-area-inset-top, 0px)));
+  }
+  .stage.mode-split {
+    padding-top: calc(84px + env(safe-area-inset-top, 0px));
+    padding-bottom: min(56dvh, var(--dock-clearance));
+  }
+  .stage.mode-split .orbit-chips {
+    bottom: 4px;
+  }
 }

@@ -1,334 +1,261 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { NEUTRAL_SAGITTAL_OFFSET_M } from "../engine/spineSolver";
-import type { BoneRegion, PostureSkeleton3D, Vec3 } from "../engine/types";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import {
+  projectPoint,
+  type CameraIntrinsics,
+  type PostureSkeleton3D,
+  type Vec2,
+  type Vec3,
+} from "../engine/types";
+import { Anatomy } from "./anatomy";
+import { drawGuides } from "./arCanvas";
+import { alignment, world, type OverlayOptions } from "./overlay";
 
-const REGION_HEX: Record<BoneRegion, number> = {
-  sacrum: 0xdbeafe,
-  lumbar: 0x38bdf8,
-  thoracic: 0xa855f7,
-  cervical: 0x10b981,
-  ribcage: 0xe2e8f0,
-  shoulder: 0xfbbf24,
-  pelvis: 0xe2e8f0,
-  head: 0xf1f5f9,
-  limb: 0xe2e8f0,
-};
-
-export interface ThreeViewOptions {
-  showRibs: boolean;
-  showScapulae: boolean;
-  showPlumb: boolean;
-  showGhost: boolean;
-  heatmap: boolean;
+export function cameraProjection(camera: THREE.PerspectiveCamera, intr: CameraIntrinsics) {
+  const { width, height, fx, fy, cx, cy } = intr;
+  const n = camera.near;
+  camera.projectionMatrix.makePerspective(
+    (-cx * n) / fx,
+    ((width - cx) * n) / fx,
+    (cy * n) / fy,
+    ((cy - height) * n) / fy,
+    n,
+    camera.far
+  );
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
 
-function toThree(p: Vec3, root: Vec3): THREE.Vector3 {
-  return new THREE.Vector3(p[0] - root[0], -(p[1] - root[1]), -(p[2] - root[2]));
+function fitCanvas(canvas: HTMLCanvasElement, container: HTMLElement) {
+  const dpr = Math.min(window.devicePixelRatio, 2);
+  const w = Math.max(1, Math.round(container.clientWidth * dpr));
+  const h = Math.max(1, Math.round(container.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
 }
 
-function heatHex(errM: number): number {
-  if (errM < 0.025) return 0x22c55e;
-  if (errM < 0.065) return 0xf59e0b;
-  return 0xef4444;
+function backdrop(ctx: CanvasRenderingContext2D) {
+  const { width: w, height: h } = ctx.canvas;
+  const gradient = ctx.createRadialGradient(w / 2, h * 0.38, 0, w / 2, h * 0.4, Math.max(w, h) * 0.66);
+  gradient.addColorStop(0, "#19354a");
+  gradient.addColorStop(1, "#050b16");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, w, h);
 }
 
 export class ClinicalThreeViewer {
-  private scene: THREE.Scene;
-  private camera: THREE.PerspectiveCamera;
-  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(39, 1, 0.01, 30);
+  private arCamera = new THREE.PerspectiveCamera(40, 1, 0.05, 30);
+  private renderer?: THREE.WebGLRenderer;
   private controls: OrbitControls;
-  private skelGroup = new THREE.Group();
-  private resizeObserver: ResizeObserver;
+  private anatomy?: Anatomy;
+  private ctx = document.createElement("canvas").getContext("2d")!;
+  private previous?: PostureSkeleton3D;
+  private settings = "";
+  private pose?: ReturnType<typeof alignment>;
+  private arLayer = document.createElement("canvas").getContext("2d")!;
+  private arDirty = true;
 
-  constructor(private container: HTMLElement) {
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x070d19);
-
-    const w = Math.max(container.clientWidth, 1);
-    const h = Math.max(container.clientHeight, 1);
-    this.camera = new THREE.PerspectiveCamera(44, w / h, 0.05, 30);
-    this.camera.position.set(1.35, 0.12, 1.55);
-
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: "high-performance",
-      preserveDrawingBuffer: true,
-    });
-    this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    container.appendChild(this.renderer.domElement);
-
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+  constructor(
+    private container: HTMLElement,
+    private preview: HTMLCanvasElement
+  ) {
+    container.appendChild(this.domElement);
+    this.camera.position.set(0.54, 0.06, -1.84);
+    this.controls = new OrbitControls(this.camera, this.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
-    this.controls.target.set(0, 0, 0);
+    this.controls.minDistance = 0.22;
+    this.controls.maxDistance = 6;
+    this.controls.zoomToCursor = true;
+    new ResizeObserver(() => this.resize()).observe(container);
+    new ResizeObserver(() => this.drawPreview()).observe(preview);
 
-    this.scene.add(new THREE.AmbientLight(0xcbe0f5, 0.9));
-    const key = new THREE.DirectionalLight(0xffffff, 1.35);
-    key.position.set(2.2, 3.2, 2.5);
-    this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0x14b8a6, 0.75);
-    rim.position.set(-2.5, 0.5, -2.0);
-    this.scene.add(rim);
+    const key = new THREE.DirectionalLight(0xfff6e4, 2.45);
+    key.position.set(-3, 5, 4);
+    const back = new THREE.DirectionalLight(0xfff9ed, 2.15);
+    back.position.set(3, 3, -4);
+    const edge = new THREE.DirectionalLight(0x73dfff, 1.55);
+    edge.position.set(-4, 0, -1);
+    this.scene.add(key, back, edge, new THREE.HemisphereLight(0xeaf6ff, 0x695c61, 0.86));
 
-    const grid = new THREE.GridHelper(2.2, 14, 0x243554, 0x132038);
-    grid.position.y = -0.95;
-    this.scene.add(grid);
-    this.scene.add(this.skelGroup);
-
-    this.resizeObserver = new ResizeObserver(() => this.resize());
-    this.resizeObserver.observe(container);
+    new GLTFLoader().load(
+      "./models/anatomy.glb",
+      (model) => {
+        try {
+          this.anatomy = new Anatomy(model.scene);
+          this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+          this.scene.add(this.anatomy.group);
+          this.previous = undefined;
+          this.drawPreview();
+        } catch (error) {
+          this.fallback(error);
+        }
+      },
+      undefined,
+      (error) => this.fallback(error)
+    );
   }
 
-  resize(): void {
-    const w = Math.max(this.container.clientWidth, 1);
-    const h = Math.max(this.container.clientHeight, 1);
-    this.camera.aspect = w / h;
+  private fallback(error: unknown) {
+    console.warn("Anatomy unavailable", error);
+    this.anatomy = undefined;
+    this.preview.hidden = true;
+    document.getElementById("atlas-error")!.hidden = false;
+    document.querySelector<HTMLButtonElement>('[data-style="wireframe"]')!.click();
+    document
+      .querySelectorAll<HTMLButtonElement>('[data-style]:not([data-style="wireframe"])')
+      .forEach((button) => {
+        button.disabled = true;
+      });
+  }
+
+  get domElement() {
+    return this.ctx.canvas;
+  }
+
+  resize() {
+    fitCanvas(this.domElement, this.container);
+    this.camera.aspect = this.domElement.width / this.domElement.height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
   }
 
-  setCameraPreset(preset: string): void {
-    if (preset === "front") this.camera.position.set(0, 0.1, 2.15);
-    else if (preset === "side") this.camera.position.set(2.15, 0.1, 0);
-    else if (preset === "back") this.camera.position.set(0, 0.1, -2.15);
-    else if (preset === "top") this.camera.position.set(0, 2.35, 0.01);
+  setCameraPreset(preset: string) {
+    const d = Math.max(1.9, 0.94 / this.camera.aspect);
+    if (preset === "front") this.camera.position.set(0, 0, d);
+    else if (preset === "side") this.camera.position.set(d, 0, 0);
+    else if (preset === "back") this.camera.position.set(0, 0, -d);
+    else if (preset === "top") this.camera.position.set(0, d, 0.01);
     this.controls.target.set(0, 0, 0);
+    if (preset === "full") {
+      const offset = this.camera.position.clone().normalize().multiplyScalar(Math.max(3.25, d));
+      this.controls.target.set(0, -0.22, 0);
+      this.camera.position.copy(this.controls.target).add(offset);
+    }
     this.controls.update();
   }
 
-  get domElement(): HTMLCanvasElement {
-    return this.renderer.domElement;
-  }
-
-  private addBoldArrow(origin: THREE.Vector3, dir: THREE.Vector3, length: number, hex: number): void {
-    const unitDir = dir.clone().normalize();
-    const headLen = Math.min(0.068, length * 0.42);
-    const shaftLen = Math.max(length - headLen, 0.04);
-    const mat = new THREE.MeshStandardMaterial({
-      color: hex,
-      emissive: hex,
-      emissiveIntensity: 0.38,
-      roughness: 0.25,
-    });
-
-    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), unitDir);
-
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, shaftLen, 10), mat);
-    shaft.position.copy(origin).addScaledVector(unitDir, shaftLen * 0.5);
-    shaft.quaternion.copy(quat);
-    this.skelGroup.add(shaft);
-
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.028, headLen, 14), mat);
-    cone.position.copy(origin).addScaledVector(unitDir, shaftLen + headLen * 0.5);
-    cone.quaternion.copy(quat);
-    this.skelGroup.add(cone);
-  }
-
-  private addBone(a: THREE.Vector3, b: THREE.Vector3, rad: number, hex: number): void {
-    const dir = new THREE.Vector3().subVectors(b, a);
-    const len = dir.length();
-    if (len < 1e-4) return;
-    const geo = new THREE.CylinderGeometry(rad * 0.86, rad, len, 10);
-    const mat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.35, metalness: 0.12 });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.copy(a).addScaledVector(dir, 0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    this.skelGroup.add(mesh);
-  }
-
-  private addTube(pts: THREE.Vector3[], rad: number, hex: number, opacity = 0.85): void {
-    if (pts.length < 2) return;
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const geo = new THREE.TubeGeometry(curve, Math.max(pts.length * 2, 10), rad, 6, false);
-    const mat = new THREE.MeshStandardMaterial({
-      color: hex,
-      roughness: 0.38,
-      metalness: 0.08,
-      transparent: opacity < 1,
-      opacity,
-    });
-    this.skelGroup.add(new THREE.Mesh(geo, mat));
-  }
-
-  update(skel: PostureSkeleton3D, opts: ThreeViewOptions): void {
-    while (this.skelGroup.children.length > 0) {
-      const obj = this.skelGroup.children.pop()!;
-      if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
-      const mat = (obj as THREE.Mesh).material;
-      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-      else if (mat) mat.dispose();
+  // A single WebGL context and a single rig serve both views. Copy the active
+  // viewport into the capture canvas before reusing the buffer for the other view.
+  private paint(ctx: CanvasRenderingContext2D, camera: THREE.Camera) {
+    const renderer = this.renderer!;
+    const canvas = renderer.domElement;
+    const { width: w, height: h } = ctx.canvas;
+    const ratio = Math.min(1, 1920 / Math.max(w, h));
+    const rw = Math.round(w * ratio),
+      rh = Math.round(h * ratio);
+    if (canvas.width < rw || canvas.height < rh) {
+      renderer.setSize(Math.max(rw, canvas.width), Math.max(rh, canvas.height), false);
     }
+    renderer.setViewport(0, 0, rw, rh);
+    renderer.render(this.scene, camera);
+    ctx.drawImage(canvas, 0, canvas.height - rh, rw, rh, 0, 0, w, h);
+  }
 
-    if (!skel.valid || skel.vertebrae.length === 0) return;
-
-    const root = skel.vertebrae[6]?.pos ?? skel.vertebrae[0].pos;
-    const s1Pos = toThree(skel.vertebrae[0].pos, root);
-    const c1Pos = toThree(skel.vertebrae[skel.vertebrae.length - 1].pos, root);
-    const spineH = Math.max(c1Pos.y - s1Pos.y, 0.42);
-    const t6 = skel.vertebrae[12];
-    const horizFwd = new THREE.Vector3(t6.rot[0][2], 0, -t6.rot[2][2]);
-    if (horizFwd.length() < 1e-4) horizFwd.set(0, 0, 1);
-    else horizFwd.normalize();
-
-    const ghostPts = skel.vertebrae.map((_, i) => {
-      const frac = i / Math.max(skel.vertebrae.length - 1, 1);
-      const sOff = NEUTRAL_SAGITTAL_OFFSET_M[i] ?? 0;
-      return new THREE.Vector3(
-        s1Pos.x + horizFwd.x * sOff,
-        s1Pos.y + frac * spineH,
-        s1Pos.z + horizFwd.z * sOff
-      );
-    });
-
-    if (opts.showPlumb) {
-      const pGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(s1Pos.x, -0.95, s1Pos.z),
-        new THREE.Vector3(s1Pos.x, s1Pos.y + spineH + 0.22, s1Pos.z),
-      ]);
-      this.skelGroup.add(
-        new THREE.Line(pGeo, new THREE.LineBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.6 }))
-      );
+  /** Initial, unposed atlas shown before any camera permission or pose inference. */
+  private drawPreview() {
+    if (!this.renderer || !this.anatomy || !this.preview.clientWidth || this.previous) return;
+    fitCanvas(this.preview, this.preview);
+    const ctx = this.preview.getContext("2d")!;
+    const { width: w, height: h } = this.preview;
+    const half = Math.max(0.465, (0.34 * h) / w);
+    const cam = new THREE.OrthographicCamera((-half * w) / h, (half * w) / h, half, -half, 0.05, 10);
+    cam.position.set(0.72, 1.35, -1.9);
+    cam.lookAt(0, 1.235, 0.06);
+    ctx.clearRect(0, 0, w, h);
+    this.paint(ctx, cam);
+    const scale = Math.min(w / 540, Math.max(h / 680, w / 645));
+    ctx.font = `500 ${Math.max(14 * scale, (11 * w) / this.preview.clientWidth)}px system-ui`;
+    ctx.textBaseline = "middle";
+    for (const [label, x, y, z, side] of [
+      ["Cervical", 0, 1.401, 0.035, -1],
+      ["Scapula", -0.1, 1.28, 0.014, 1],
+      ["Lumbar", 0, 1.0, 0.04, -1],
+    ] as const) {
+      const p = new THREE.Vector3(x, y, z).project(cam);
+      const px = ((1 + p.x) * w) / 2,
+        py = ((1 - p.y) * h) / 2;
+      const tx = w / 2 + side * scale * 184;
+      ctx.strokeStyle = "#73dfd8a6";
+      ctx.lineWidth = scale;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + side * scale * 30, py - 30 * scale);
+      ctx.lineTo(tx, py - 30 * scale);
+      ctx.stroke();
+      ctx.strokeStyle = "#10474f";
+      ctx.lineWidth = 1.5 * scale;
+      ctx.fillStyle = "#68ffdf";
+      ctx.beginPath();
+      ctx.arc(px, py, 3.5 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#c0e6ed";
+      ctx.textAlign = side === 1 ? "left" : "right";
+      ctx.fillText(label, tx + side * 8 * scale, py - 30 * scale);
     }
+  }
 
-    // 1. Sculpted 25 Vertebrae + Discs + Spinous & Transverse Processes
-    const chord: THREE.Vector3[] = [];
-    for (let i = 0; i < skel.vertebrae.length; i++) {
-      const v = skel.vertebrae[i];
-      const pos = toThree(v.pos, root);
-      chord.push(pos);
-      const errM = pos.distanceTo(ghostPts[i]);
-      const col = opts.heatmap ? heatHex(errM) : REGION_HEX[v.region];
-
-      const h = Math.max(v.len * 0.62, 0.011);
-      const up3 = new THREE.Vector3(v.rot[0][1], -v.rot[1][1], -v.rot[2][1]).normalize();
-      const r3 = new THREE.Vector3(v.rot[0][0], -v.rot[1][0], -v.rot[2][0]).normalize();
-      const post3 = new THREE.Vector3(-v.rot[0][2], v.rot[1][2], v.rot[2][2]).normalize();
-
-      const vGeo = new THREE.CylinderGeometry(v.rad * 0.96, v.rad * 1.04, h, 12);
-      const vMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.28, metalness: 0.16 });
-      const vMesh = new THREE.Mesh(vGeo, vMat);
-      vMesh.position.copy(pos);
-      vMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up3);
-      this.skelGroup.add(vMesh);
-
-      if (i > 0) {
-        const dGeo = new THREE.CylinderGeometry(v.rad * 0.9, v.rad * 0.9, h * 0.34, 10);
-        const dMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
-        const dMesh = new THREE.Mesh(dGeo, dMat);
-        dMesh.position.copy(pos).addScaledVector(up3, -h * 0.68);
-        dMesh.quaternion.copy(vMesh.quaternion);
-        this.skelGroup.add(dMesh);
-      }
-
-      const spEnd = pos.clone().addScaledVector(post3, v.rad * 1.5).addScaledVector(up3, -h * 0.2);
-      this.addBone(pos, spEnd, v.rad * 0.22, 0xf1f5f9);
-      const tpL = pos.clone().addScaledVector(r3, -v.rad * 1.4).addScaledVector(post3, v.rad * 0.32);
-      const tpR = pos.clone().addScaledVector(r3, v.rad * 1.4).addScaledVector(post3, v.rad * 0.32);
-      this.addBone(tpL, tpR, v.rad * 0.17, 0xe2e8f0);
+  render(
+    s: PostureSkeleton3D | null,
+    opts: OverlayOptions,
+    ar: CanvasRenderingContext2D | null,
+    video: HTMLCanvasElement | null,
+    orbit: boolean
+  ) {
+    if (ar) {
+      if (video) ar.drawImage(video, 0, 0);
+      else backdrop(ar);
     }
-    this.addTube(chord, 0.004, 0xf8fafc, 0.72);
+    if (orbit) backdrop(this.ctx);
+    if (!s?.valid || s.vertebrae.length !== 25) return;
 
-    // 2. Phase II Target Ghost + High-Visibility Multi-Region 3D Corrective Arrows
-    if (opts.showGhost) {
-      this.addTube(ghostPts, 0.012, 0x10b981, 0.46);
-      for (const idx of [3, 12, 18, 24]) {
-        const liveP = toThree(skel.vertebrae[idx].pos, root);
-        const tgtP = ghostPts[idx];
-        const delta = new THREE.Vector3().subVectors(tgtP, liveP);
-        const dist = delta.length();
-        if (dist > 0.022) {
-          const visLen = Math.min(Math.max(dist * 2.1, 0.16), 0.34);
-          const hex = dist > 0.065 ? 0xfb7185 : 0xf97316;
-          this.addBoldArrow(liveP, delta, visLen, hex);
+    const model = opts.style === "wireframe" ? undefined : this.anatomy;
+    const wire = opts.style !== "skeleton" || !model;
+    const settings = JSON.stringify(opts);
+    if (this.previous !== s || settings !== this.settings) {
+      this.pose = alignment(s);
+      model?.update(s, opts, this.pose);
+      this.previous = s;
+      this.settings = settings;
+      this.arDirty = true;
+    }
+    const pose = this.pose!;
+    if (ar) {
+      const intr = s.intrinsics;
+      if (model) {
+        const layer = this.arLayer;
+        if (this.arDirty) {
+          if (layer.canvas.width !== intr.width || layer.canvas.height !== intr.height) {
+            layer.canvas.width = intr.width;
+            layer.canvas.height = intr.height;
+          }
+          layer.clearRect(0, 0, intr.width, intr.height);
+          model.group.position.set(0, 0, 0);
+          cameraProjection(this.arCamera, intr);
+          this.paint(layer, this.arCamera);
+          this.arDirty = false;
         }
+        ar.drawImage(layer.canvas, 0, 0);
       }
-      // Shoulder obliquity corrective arrow in 3D
-      const lSh = skel.joints3d.left_shoulder;
-      const rSh = skel.joints3d.right_shoulder;
-      if (lSh && rSh) {
-        const dy = lSh[1] - rSh[1];
-        if (Math.abs(dy) > 0.024) {
-          const highP = toThree(dy < 0 ? lSh : rSh, root);
-          this.addBoldArrow(highP, new THREE.Vector3(0, -1, 0), Math.min(Math.max(Math.abs(dy) * 2.4, 0.15), 0.28), 0xf97316);
-        }
+      drawGuides(ar, s, opts, pose, (p) => projectPoint(intr, p), wire);
+    }
+    if (orbit) {
+      this.controls.update();
+      this.camera.updateMatrixWorld();
+      const root = world(pose.centers[6]);
+      if (model) {
+        model.group.position.copy(root).negate();
+        this.paint(this.ctx, this.camera);
       }
+      const { width, height } = this.domElement;
+      const project = (p: Vec3): Vec2 => {
+        const v = world(p).sub(root).project(this.camera);
+        return [((1 + v.x) * width) / 2, ((1 - v.y) * height) / 2];
+      };
+      drawGuides(this.ctx, s, opts, pose, project, wire);
     }
-
-    // 3. Curved 3D Ribs
-    if (opts.showRibs) {
-      for (const curve of skel.ribCurves3d) {
-        this.addTube(
-          curve.map((p) => toThree(p, root)),
-          0.0048,
-          0xdce6f2,
-          0.74
-        );
-      }
-    }
-
-    // 4. Scapulae
-    if (opts.showScapulae) {
-      for (const poly of Object.values(skel.scapulaPolys3d)) {
-        const pts = poly.map((p) => toThree(p, root));
-        const geo = new THREE.BufferGeometry().setFromPoints(pts);
-        geo.setIndex([0, 1, 2]);
-        geo.computeVertexNormals();
-        this.skelGroup.add(
-          new THREE.Mesh(
-            geo,
-            new THREE.MeshStandardMaterial({
-              color: 0xfbbf24,
-              side: THREE.DoubleSide,
-              transparent: true,
-              opacity: 0.55,
-            })
-          )
-        );
-      }
-    }
-
-    // 5. Pelvis Ring
-    if (skel.pelvisRing3d) {
-      this.addTube(
-        skel.pelvisRing3d.map((p) => toThree(p, root)),
-        0.011,
-        0xe2e8f0,
-        0.88
-      );
-    }
-
-    // 6. Skull, Clavicles, Sternum & Limbs
-    for (const [name, b] of Object.entries(skel.bones)) {
-      const p0 = toThree(b.pos, root);
-      if (name === "skull") {
-        const mesh = new THREE.Mesh(
-          new THREE.SphereGeometry(b.rad, 18, 14),
-          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.24, roughness: 0.45 })
-        );
-        mesh.position.copy(p0);
-        mesh.scale.set(0.86, 1.08, 1.02);
-        this.skelGroup.add(mesh);
-      } else if (b.end) {
-        const p1 = toThree(b.end, root);
-        const rad = Math.max(b.rad, 0.0085);
-        this.addBone(p0, p1, rad, REGION_HEX[b.region]);
-        const jMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 });
-        const s0 = new THREE.Mesh(new THREE.SphereGeometry(rad * 1.25, 10, 8), jMat);
-        s0.position.copy(p0);
-        this.skelGroup.add(s0);
-      }
-    }
-  }
-
-  render(): void {
-    this.controls.update();
-    this.renderer.render(this.scene, this.camera);
-  }
-
-  dispose(): void {
-    this.resizeObserver.disconnect();
-    this.renderer.dispose();
   }
 }

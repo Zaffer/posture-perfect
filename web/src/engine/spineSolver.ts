@@ -783,6 +783,18 @@ export class SpineSplineSolver {
       ],
     };
 
+    // When available, orient each blade toward its tracked posterior marker.
+    // Preserve the estimated medial edge length and shoulder socket.
+    for (const [name, marker] of [["left_scapula", mk.lscapula], ["right_scapula", mk.rscapula]] as const) {
+      if (!marker) continue;
+      const poly = scapulaPolys3d[name];
+      const offset = sub(marker, mid(poly[1], poly[2]));
+      if (norm(offset) < 0.12 * hs) {
+        poly[1] = add(poly[1], offset);
+        poly[2] = add(poly[2], offset);
+      }
+    }
+
     const hw = hipWidth * 0.62;
     let pelvisRing3d: Vec3[];
     if (mk.lasis && mk.rasis && mk.lpsis && mk.rpsis) {

@@ -103,6 +103,7 @@
               <button class="chip" data-cam="side">Side</button>
               <button class="chip" data-cam="back">Back</button>
               <button class="chip" data-cam="top">Top</button>
+              <button class="chip" data-cam="full">Full body</button>
             </div>
           </section>
         </main>
@@ -120,6 +121,38 @@
               <span class="badge-mono" id="rail-hw">--</span>
             </div>
 
+            <div class="overlay-row">
+              <div class="overlay-switch" role="group" aria-label="Overlay style">
+                <button data-style="skeleton" aria-pressed="true">
+                  <svg viewBox="0 0 24 24"><path d="M6.5 13.5 13.5 6.5a3 3 0 1 1 5-3 3 3 0 1 1-1 6l-8 8a3 3 0 1 1-6 1 3 3 0 1 1 3-5Z"/></svg>
+                  Skeleton
+                </button>
+                <button data-style="wireframe" aria-pressed="false">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M3 10h18m-9-2v7m-5 6 5-6 5 6"/></svg>
+                  Wireframe
+                </button>
+                <button data-style="both" aria-pressed="false" title="Show wireframe guides over the skeleton">
+                  <svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+                  Both
+                </button>
+              </div>
+              <button class="pill-toggle" id="btn-heat" aria-pressed="false" title="Compare the spine to the target and check head, shoulder and hip tilt">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+                <span>Heat</span>
+              </button>
+            </div>
+            <div id="guide-controls" hidden>
+              <button id="btn-rotation" aria-pressed="true" title="Each gold stem points toward the back. Twist compares shoulder and hip rotation.">
+                <svg width="24" height="18" viewBox="0 0 24 18" fill="none" stroke-width="2" stroke-linecap="round"><path stroke="#88defe" d="M2 5h20"/><path stroke="#ffd587" d="M12 5l-5 9"/><circle cx="7" cy="14" r="2" fill="#ffd587"/></svg>
+                Rotation
+              </button>
+              <button id="btn-levels" aria-pressed="true" title="Compare the head, shoulders and hips to horizontal">
+                <svg width="22" height="18" viewBox="0 0 22 18" stroke="currentColor" stroke-width="1.7"><path d="M1 9h20" stroke-dasharray="3 2"/><path d="M2 14 20 4"/></svg>
+                Tilt angles
+              </button>
+              <span id="rear-key">Gold points back</span>
+            </div>
+            <div id="heat-legend" hidden><span><i></i>Near target</span><span><i></i>Moderate</span><span><i></i>High offset</span></div>
             <!-- Live Guidance Chip: Always shows FULL helpful text + 1 button to expand/collapse ALL Diagnosis boxes independently of Options -->
             <div class="cue-banner" id="cue-banner">
               <span class="cue-indicator" id="cue-indicator"></span>
@@ -223,13 +256,9 @@
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                     <span>Analyze</span>
                   </button>
-                  <button class="pill-toggle" id="btn-ghost" title="Ideal Neutral Target & Multi-Region Correction Arrows">
+                  <button class="pill-toggle" id="btn-ghost" aria-pressed="false" title="Show the reference shape and the offset from it">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
                     <span>Target</span>
-                  </button>
-                  <button class="pill-toggle" id="btn-heat" title="Color vertebrae by posture deviation">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
-                    <span>Heat</span>
                   </button>
                 </div>
               </nav>
@@ -240,8 +269,8 @@
                 <div class="layer-chips">
                   <button class="layer-chip active" data-layer="ribs">Rib Cage</button>
                   <button class="layer-chip active" data-layer="scap">Scapulae</button>
-                  <button class="layer-chip active" data-layer="plumb">Plumb Line</button>
-                  <button class="layer-chip active" data-layer="labels">C1–S1 Labels</button>
+                  <button class="layer-chip" data-layer="plumb">Plumb Line</button>
+                  <button class="layer-chip" data-layer="labels">C1–S1 Labels</button>
                 </div>
               </div>
             </div>
@@ -251,7 +280,9 @@
 
       <!-- Onboarding / Start Overlay -->
       <div class="start-overlay" id="start-overlay">
+        <canvas id="atlas-preview" aria-label="Anatomical reference model showing the cervical spine, scapula and lumbar spine"></canvas>
         <div class="start-card">
+          <p id="atlas-error" hidden>Skeleton unavailable. Using wireframe.</p>
           <div class="start-badge">
             <span class="hw-dot"></span>
             <span id="hw-capability">Checking WebGPU / WASM...</span>
@@ -283,7 +314,7 @@
               </select>
             </label>
             <label class="field">
-              <span>Inference Cadence</span>
+              <span>Analysis frequency</span>
               <select id="select-cadence">
                 <option value="0" selected>Max Speed (Full GPU rate)</option>
                 <option value="10">10 Hz (Balanced)</option>
@@ -309,7 +340,7 @@
           <p class="ios-hint hidden" id="ios-install-hint">
             Install on iPhone: tap <strong>Share</strong> → <strong>Add to Home Screen</strong> for fullscreen app mode.
           </p>
-          <p class="privacy-note">Video stays on your device.</p>
+          <p class="privacy-note">Video stays on your device. <a href="./models/anatomy.txt" target="_blank" rel="noopener">BodyParts3D credits</a></p>
         </div>
       </div>
 
@@ -353,7 +384,7 @@
               </select>
             </label>
             <label class="setting-row">
-              <span>Inference Cadence</span>
+              <span>Analysis frequency</span>
               <select id="settings-cadence">
                 <option value="0">Max Speed</option>
                 <option value="10">10 Hz</option>
@@ -393,11 +424,11 @@
             </label>
             <label class="setting-row">
               <span>Show Plumb Line</span>
-              <input id="chk-plumb" type="checkbox" checked />
+              <input id="chk-plumb" type="checkbox" />
             </label>
             <label class="setting-row">
               <span>Show Vertebra Labels (C1–S1)</span>
-              <input id="chk-labels" type="checkbox" checked />
+              <input id="chk-labels" type="checkbox" />
             </label>
             <div class="model-pack-box">
               <div class="model-pack-head">

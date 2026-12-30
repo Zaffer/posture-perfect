@@ -1,0 +1,12 @@
+BodyParts3D, (c) The Database Center for Life Science licensed under CC Attribution-Share Alike 2.1 Japan.
+https://dbarchive.biosciencedbc.jp/en/bodyparts3d/
+https://creativecommons.org/licenses/by-sa/2.1/jp/
+
+anatomy.glb is an adaptation of BodyParts3D 4.0 (partof, OBJ 99).
+The adapted model is distributed under the same CC BY-SA 2.1 Japan license.
+Source OBJ mirror (FJ3152 through FJ3395, 238 available parts)
+https://github.com/jixiangying/skeleton/tree/e79d99d37f0d8001aa5cfb3c251fcb81ad61cb46/partof_BP3D_4.0_obj_99
+
+Changes include mesh simplification, axis conversion, vertex shading, grouping
+for articulation, vertebral pivot points and conversion to binary glTF.
+Each node lists the source FJ numbers in extras.parts.

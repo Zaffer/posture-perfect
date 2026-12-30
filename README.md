@@ -66,3 +66,22 @@ bun run dev     # Live local dev server
 bun run build   # Builds static bundle into ../dist/
 ```
 
+### Web overlays
+
+**Skeleton** opens with a shaded anatomical reference. The app fits it to your entered height, tracked joints and estimated spinal curve. Use **3D** to orbit and zoom, **Full body** to include the feet, or hide the rib cage to inspect the spine.
+
+**Wireframe** shows posture guides on their own. Choose **Both** to draw them over the skeleton. Each view remembers its layer choices for the session. Wireframe also works if the atlas fails to load.
+
+- **Rotation** draws a T at each fitted level from C1 to S1. The crossbar follows the estimated left–right axis and the gold stem points toward the back. Orbit the view if a stem points directly away from you. **Twist** compares the horizontal directions of the shoulder and hip lines, so turning your whole body leaves it unchanged.
+- **Tilt angles** compares the ears, shoulders and hips to level. L↑ and R↑ identify the higher side of the tracked body. These values come from the 3D landmarks and stay the same as you orbit.
+- **Plumb Line** draws a vertical reference through the base of the spine. Hide it or turn on vertebral labels in the options panel.
+
+**Heat** is independent of the overlay style. Green, amber and red indicate increasing deviation from the app’s reference. The spine uses horizontal displacement at each fitted level (2.5 and 6.5 cm cutoffs). The head uses ear tilt (3° and 6°), while the shoulders and hips use tilt across each joint pair (2° and 4°). Uncolored bones provide context. These are visualization thresholds, separate from the posture score.
+
+The camera estimates pose. The atlas supplies bone shapes, relative spacing, and details such as fingers and toes that move together with the hand or foot. A camera cannot measure bone geometry. AR shows each estimate with the corresponding analyzed frame, so the video updates at the selected analysis rate. With manual analysis, press **Analyze** to refresh the frame.
+
+The bundled [BodyParts3D model and attribution](web/public/models/anatomy.txt) are distributed under CC BY-SA 2.1 Japan. To regenerate the asset from the [pinned OBJ archive](https://github.com/jixiangying/skeleton/archive/e79d99d37f0d8001aa5cfb3c251fcb81ad61cb46.zip), run the following from the repository root.
+
+```sh
+uv run --no-project --with numpy --with scipy --with fast-simplification==0.2.0 python scripts/build_anatomy.py /path/to/archive.zip
+```
