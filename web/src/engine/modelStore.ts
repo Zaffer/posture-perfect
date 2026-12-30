@@ -1,83 +1,50 @@
 /**
- * Persistent browser model store for large clinical ONNX models (5 MB - 250 MB).
+ * Production browser model store with persistent offline caching (OPFS).
  *
- * Resolution order:
- *  1. Origin Private File System (OPFS) persistent cache (survives page reloads & works offline)
- *  2. Configured Model Base URL (defaults to "./models/", or user-provided CDN / clinic LAN URL)
- *
- * Users on static hosts without large model blobs (e.g. GitHub Pages) can either set a Model Base URL
- * or select their exported .onnx files once via the UI — saved permanently into OPFS.
+ * Models download automatically on first use with streaming progress and are cached
+ * persistently on the user's device for instant offline launches on repeat visits.
  */
 
-const BASE_URL_STORAGE_KEY = "pp_model_base_url";
-export const DEFAULT_CLOUD_CDN_BASE_URL = "https://pub-bbc2da3e99034a669fc0db56fb347d8c.r2.dev/";
+const MODEL_CDN_BASE_URL = "https://pub-bbc2da3e99034a669fc0db56fb347d8c.r2.dev/";
 
 export interface ModelSpec {
   id: "nlf" | "spinepose" | "spinepose_lifter" | "bioskel";
   filename: string;
   label: string;
   approxMb: number;
-  fallbackUrls?: string[];
+  url: string;
 }
 
 export const CLINICAL_MODELS: Record<ModelSpec["id"], ModelSpec> = {
   nlf: {
     id: "nlf",
     filename: "nlf_l_clinical_117_fp16.onnx",
-    label: "NLF-L Clinical 117-Marker (FP16)",
+    label: "NLF-L Clinical (117 Markers)",
     approxMb: 226,
-    fallbackUrls: [`${DEFAULT_CLOUD_CDN_BASE_URL}nlf_l_clinical_117_fp16.onnx`],
+    url: `${MODEL_CDN_BASE_URL}nlf_l_clinical_117_fp16.onnx`,
   },
   spinepose: {
     id: "spinepose",
     filename: "spinepose_l_fp16.onnx",
-    label: "DFKI SpinePose-L 2.1 (FP16)",
+    label: "DFKI SpinePose-L 2.1",
     approxMb: 55,
-    fallbackUrls: [
-      `${DEFAULT_CLOUD_CDN_BASE_URL}spinepose_l_fp16.onnx`,
-      "https://huggingface.co/dfki-av/spinepose/resolve/main/spinepose-l_32xb256-10e_simspine-256x192.onnx",
-    ],
+    url: `${MODEL_CDN_BASE_URL}spinepose_l_fp16.onnx`,
   },
   spinepose_lifter: {
     id: "spinepose_lifter",
     filename: "spinepose_lifter_fp16.onnx",
-    label: "SpinePose 3D Lifter (FP16)",
+    label: "SpinePose 3D Lifter",
     approxMb: 5,
-    fallbackUrls: [
-      `${DEFAULT_CLOUD_CDN_BASE_URL}spinepose_lifter_fp16.onnx`,
-      "https://huggingface.co/dfki-av/spinepose/resolve/main/simspine/3d/onnx/spinepose_lifter_8xb256-90e_simspine-37x2.onnx",
-    ],
+    url: `${MODEL_CDN_BASE_URL}spinepose_lifter_fp16.onnx`,
   },
   bioskel: {
     id: "bioskel",
     filename: "bioskel_46dof.onnx",
-    label: "v5.0 BioSKEL-Net 46-DOF OpenSim",
+    label: "BioSKEL-46DOF OpenSim",
     approxMb: 2,
+    url: "./models/bioskel_46dof.onnx",
   },
 };
-
-export function getModelBaseUrl(): string {
-  try {
-    const saved = localStorage.getItem(BASE_URL_STORAGE_KEY)?.trim();
-    if (saved) return saved.endsWith("/") ? saved : `${saved}/`;
-  } catch {
-    // Ignore storage errors
-  }
-  return "./models/";
-}
-
-export function setModelBaseUrl(url: string): void {
-  try {
-    const clean = url.trim();
-    if (!clean || clean === "./models" || clean === "./models/") {
-      localStorage.removeItem(BASE_URL_STORAGE_KEY);
-    } else {
-      localStorage.setItem(BASE_URL_STORAGE_KEY, clean.endsWith("/") ? clean : `${clean}/`);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
 
 async function getOpfsModelsDir(): Promise<FileSystemDirectoryHandle | null> {
   if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) return null;
@@ -114,27 +81,6 @@ export async function writeModelBytesToOPFS(filename: string, bytes: Uint8Array)
   } catch {
     return false;
   }
-}
-
-export async function importLocalModelFile(file: File): Promise<{ matchedId: ModelSpec["id"] | null; filename: string; sizeMb: number }> {
-  const lower = file.name.toLowerCase();
-  let matched: ModelSpec | null = null;
-  if (lower.includes("nlf")) matched = CLINICAL_MODELS.nlf;
-  else if (lower.includes("bioskel")) matched = CLINICAL_MODELS.bioskel;
-  else if (lower.includes("lifter")) matched = CLINICAL_MODELS.spinepose_lifter;
-  else if (lower.includes("spinepose")) matched = CLINICAL_MODELS.spinepose;
-
-  const targetName = matched ? matched.filename : file.name;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const ok = await writeModelBytesToOPFS(targetName, bytes);
-  if (!ok) {
-    throw new Error("Browser OPFS storage is unavailable or full.");
-  }
-  return {
-    matchedId: matched?.id ?? null,
-    filename: targetName,
-    sizeMb: bytes.byteLength / 1e6,
-  };
 }
 
 export async function getCachedModelSizes(): Promise<Record<ModelSpec["id"], number | null>> {
@@ -176,54 +122,29 @@ export async function loadModelBytes(
 ): Promise<Uint8Array> {
   const spec = CLINICAL_MODELS[id];
 
-  // 1. Check OPFS persistent cache first
-  onProgress?.(`Checking browser cache for ${spec.label}...`);
+  // 1. Load instantaneously from offline device cache if already downloaded
+  onProgress?.(`Loading ${spec.label}...`);
   const cached = await readModelFromOPFS(spec.filename);
   if (cached) {
-    onProgress?.(`Loaded ${spec.label} from local browser cache (${(cached.byteLength / 1e6).toFixed(1)} MB)`, 100);
+    onProgress?.(`Loaded ${spec.label} from offline cache (${(cached.byteLength / 1e6).toFixed(1)} MB)`, 100);
     return cached;
   }
 
-  // 2. Fetch from configured base URL, falling back to Cloudflare R2 / upstream Hugging Face CDN
-  const primaryUrl = `${getModelBaseUrl()}${spec.filename}`;
-  const candidateUrls = [primaryUrl, ...(spec.fallbackUrls ?? [])].filter(
-    (u, idx, arr) => arr.indexOf(u) === idx
-  );
-
-  let resp: Response | null = null;
-  let activeUrl = primaryUrl;
-  let lastStatus = 0;
-
-  for (const url of candidateUrls) {
-    activeUrl = url;
-    const isR2 = url.startsWith(DEFAULT_CLOUD_CDN_BASE_URL);
-    const isHf = url.includes("huggingface.co");
-    onProgress?.(
-      isR2
-        ? `Downloading ${spec.label} (~${spec.approxMb} MB) from Cloudflare R2...`
-        : isHf
-          ? `Downloading ${spec.label} from Hugging Face CDN...`
-          : `Downloading ${spec.label} (~${spec.approxMb} MB)...`,
-      0
+  // 2. Stream download on first use with live progress
+  onProgress?.(`Downloading ${spec.label} (~${spec.approxMb} MB)...`, 0);
+  let resp: Response;
+  try {
+    resp = await fetch(spec.url);
+  } catch {
+    throw new Error(
+      `Could not download ${spec.label}. Please check your internet connection and try again.`
     );
-    try {
-      const r = await fetch(url);
-      const ct = r.headers.get("content-type") ?? "";
-      if (r.ok && !ct.includes("text/html")) {
-        resp = r;
-        break;
-      }
-      lastStatus = r.status;
-    } catch {
-      lastStatus = 0;
-    }
   }
 
-  if (!resp) {
+  const ct = resp.headers.get("content-type") ?? "";
+  if (!resp.ok || ct.includes("text/html")) {
     throw new Error(
-      `Model file "${spec.filename}" not found at ${activeUrl}${lastStatus ? ` (HTTP ${lastStatus})` : ""}. ` +
-        `Export locally with "python scripts/export_web_models.py", set a Hugging Face Model Base URL, ` +
-        `or import the .onnx file once in Clinical Settings -> Local ONNX Model Pack.`
+      `Could not download ${spec.label} (HTTP ${resp.status}). Please try again in a moment.`
     );
   }
 
@@ -263,8 +184,7 @@ export async function loadModelBytes(
     offset += c.byteLength;
   }
 
-  // Persist to OPFS so subsequent sessions open instantaneously offline
-  onProgress?.(`Caching ${spec.label} in browser storage...`, 99);
+  onProgress?.(`Saving ${spec.label} for offline use...`, 99);
   await writeModelBytesToOPFS(spec.filename, merged);
   onProgress?.(`Ready: ${spec.label}`, 100);
   return merged;

@@ -6,13 +6,7 @@ import {
   isOnnxEngine,
   type ClinicalEngineId,
 } from "./engine/clinicalOrchestrator";
-import {
-  clearCachedModels,
-  getCachedModelSizes,
-  getModelBaseUrl,
-  importLocalModelFile,
-  setModelBaseUrl,
-} from "./engine/modelStore";
+import { clearCachedModels, getCachedModelSizes } from "./engine/modelStore";
 import { OneEuroPoseFilter } from "./engine/oneEuro";
 import type { OrtBackendPref } from "./engine/ortRuntime";
 import { generateSyntheticDemoEstimate } from "./engine/poseEngine";
@@ -141,61 +135,17 @@ detectHardwareCapabilities().then((caps) => {
   gpuEl.title = caps.summary;
 });
 
-async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<void> {
+async function refreshModelCacheStatus(autoSelectOnFirstLoad = false): Promise<void> {
   const opfsEl = document.getElementById("opfs-status")!;
-  const startStatusEl = document.getElementById("start-model-status")!;
-  const urlInput = document.getElementById("settings-model-url") as HTMLInputElement;
-  urlInput.value = getModelBaseUrl();
-
   const sizes = await getCachedModelSizes();
-  let nlfAvail = sizes.nlf !== null;
-  let spAvail = sizes.spinepose !== null;
-  let bioAvail = sizes.bioskel !== null;
 
-  const baseUrl = getModelBaseUrl();
-  const probeModel = async (filename: string): Promise<boolean> => {
-    try {
-      const r = await fetch(`${baseUrl}${filename}`, { method: "HEAD" });
-      return r.ok && !(r.headers.get("content-type") ?? "").includes("text/html");
-    } catch {
-      return false;
-    }
-  };
-  if (!nlfAvail) nlfAvail = await probeModel("nlf_l_clinical_117_fp16.onnx");
-  if (!spAvail) spAvail = await probeModel("spinepose_l_fp16.onnx");
-  if (!bioAvail) bioAvail = await probeModel("bioskel_46dof.onnx");
-
-  const cachedParts: string[] = [];
-  if (sizes.nlf) cachedParts.push(`NLF ${(sizes.nlf / 1e6).toFixed(0)}MB`);
-  if (sizes.spinepose) cachedParts.push(`SP ${(sizes.spinepose / 1e6).toFixed(0)}MB`);
-  if (sizes.bioskel) cachedParts.push(`BioSKEL ${(sizes.bioskel / 1e6).toFixed(1)}MB`);
-  opfsEl.textContent = cachedParts.length ? `Cached: ${cachedParts.join(" · ")}` : "Empty";
-
-  if (nlfAvail && spAvail && bioAvail) {
-    startStatusEl.textContent =
-      "All clinical ONNX models ready locally (v2.0 → v5.1). Starting on v1.0 Lite — step up anytime.";
-    startStatusEl.classList.remove("warn");
-  } else if (nlfAvail && bioAvail) {
-    startStatusEl.textContent =
-      "NLF-L + BioSKEL-46DOF ONNX ready locally (v3.0 / v5.0). Starting on v1.0 Lite — step up anytime.";
-    startStatusEl.classList.remove("warn");
-  } else if (nlfAvail && spAvail) {
-    startStatusEl.textContent =
-      "NLF-L + SpinePose-L ONNX ready locally (v2.0 → v4.0). Starting on v1.0 Lite — step up anytime.";
-    startStatusEl.classList.remove("warn");
-  } else if (nlfAvail) {
-    startStatusEl.textContent =
-      "NLF-L ONNX ready locally (v3.0). Starting on v1.0 Lite — step up anytime.";
-    startStatusEl.classList.remove("warn");
-  } else if (spAvail) {
-    startStatusEl.textContent =
-      "SpinePose-L ONNX ready locally (v2.0). Starting on v1.0 Lite — step up anytime.";
-    startStatusEl.classList.remove("warn");
+  const totalBytes = Object.values(sizes).reduce<number>((sum, n) => sum + (n ?? 0), 0);
+  if (totalBytes > 0) {
+    opfsEl.textContent = `${(totalBytes / 1e6).toFixed(0)} MB cached`;
   } else {
-    startStatusEl.textContent =
-      "All clinical models (v1.0 → v5.1) ready via Cloudflare R2 CDN & offline browser cache. Starting on v1.0 Lite — step up anytime.";
-    startStatusEl.classList.remove("warn");
+    opfsEl.textContent = "None cached yet";
   }
+
   if (autoSelectOnFirstLoad) setEngineSelectValue("v1_0_mp_lite");
 }
 
@@ -210,7 +160,7 @@ function setEngineSelectValue(id: ClinicalEngineId): void {
   }
 }
 
-void refreshModelPackStatus(true);
+void refreshModelCacheStatus(true);
 
 function setLoading(show: boolean, msg = "Loading model...", pct?: number): void {
   loadingText.textContent = msg;
@@ -280,14 +230,11 @@ async function ensureEngineLoaded(engineId: ClinicalEngineId): Promise<boolean> 
             : "WASM SIMD";
     document.getElementById("val-gpu-type")!.textContent = accelOnly;
     document.getElementById("rail-hw")!.textContent = accelOnly;
-    void refreshModelPackStatus(false);
+    void refreshModelCacheStatus(false);
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    alert(`Could not load "${engineId}":\n\n${msg}`);
-    if (isOnnxEngine(engineId)) {
-      settingsSheet.classList.remove("hidden");
-    }
+    alert(`Could not load "${ENGINE_VERSION_TAGS[engineId]}":\n\n${msg}`);
     return false;
   } finally {
     setLoading(false);
@@ -345,7 +292,7 @@ async function startCamera(): Promise<void> {
     setLoading(false);
     alert(
       `Camera could not be started (${err instanceof Error ? err.message : String(err)}).\n` +
-        `Tip: Use HTTPS (or localhost) and grant camera permission, or try Interactive 3D Demo.`
+        `Please grant camera permission in your browser settings, or try Interactive 3D Demo.`
     );
   }
 }
@@ -929,10 +876,10 @@ document.querySelectorAll<HTMLButtonElement>(".layer-chip").forEach((chip) => {
   });
 });
 
-// Settings Sheet & Clinical Model Pack Controls
+// Settings Sheet
 document.getElementById("btn-settings")!.addEventListener("click", () => {
   settingsSheet.classList.remove("hidden");
-  void refreshModelPackStatus(false);
+  void refreshModelCacheStatus(false);
 });
 document.getElementById("btn-close-settings")!.addEventListener("click", () => {
   settingsSheet.classList.add("hidden");
@@ -969,34 +916,9 @@ settingsSheet.addEventListener("click", (ev) => {
   }
 });
 
-(document.getElementById("settings-model-url") as HTMLInputElement).addEventListener("change", (ev) => {
-  setModelBaseUrl((ev.target as HTMLInputElement).value);
-  void refreshModelPackStatus(false);
-});
-
-(document.getElementById("input-onnx-files") as HTMLInputElement).addEventListener("change", async (ev) => {
-  const files = Array.from((ev.target as HTMLInputElement).files ?? []);
-  if (!files.length) return;
-  setLoading(true, `Importing ${files.length} clinical ONNX model file(s) into browser storage...`);
-  try {
-    const imported: string[] = [];
-    for (const f of files) {
-      const res = await importLocalModelFile(f);
-      imported.push(`${res.filename} (${res.sizeMb.toFixed(1)} MB)`);
-    }
-    await refreshModelPackStatus(false);
-    alert(`Saved permanently to browser OPFS cache:\n${imported.join("\n")}`);
-  } catch (err) {
-    alert(`Model import failed: ${err instanceof Error ? err.message : String(err)}`);
-  } finally {
-    setLoading(false);
-    (ev.target as HTMLInputElement).value = "";
-  }
-});
-
 document.getElementById("btn-clear-models")!.addEventListener("click", async () => {
   await clearCachedModels();
-  await refreshModelPackStatus(false);
+  await refreshModelCacheStatus(false);
 });
 
 (document.getElementById("chk-portrait-fill") as HTMLInputElement).addEventListener("change", (ev) => {

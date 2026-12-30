@@ -1988,10 +1988,8 @@ button {
   color: #cbd5e1;
 }
 
-.model-pack-actions {
-  display: grid;
-  grid-template-columns: 1.4fr 0.8fr;
-  gap: 8px;
+.model-pack-box .ghost-btn {
+  width: 100%;
 }
 
 .setting-row input[type="checkbox"] {

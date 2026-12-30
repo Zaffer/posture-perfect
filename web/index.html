@@ -63,7 +63,7 @@
                   <svg id="icon-fs-enter" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
                   <svg id="icon-fs-exit" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
                 </button>
-                <button class="icon-btn" id="btn-settings" title="Clinical Settings & Model Pack" aria-label="Settings">
+                <button class="icon-btn" id="btn-settings" title="Clinical Settings" aria-label="Settings">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                 </button>
               </div>
@@ -273,29 +273,31 @@
               <span>Clinical Pose Engine (Lightest → Most Advanced)</span>
               <select id="select-model">
                 <option value="v1_0_mp_lite" selected>v1.0 · MediaPipe 3D Lite (5 MB · Fastest Start)</option>
-                <option value="v1_0_mp_full">v1.0 · MediaPipe 3D Full (9 MB · Balanced CDN)</option>
-                <option value="v1_0_mp_heavy">v1.0 · MediaPipe 3D Heavy (30 MB · CDN Best Depth)</option>
-                <option value="v2_0_spinepose">v2.0 · DFKI SpinePose-L 2.1 (62 MB · 9 Explicit Vertebrae)</option>
-                <option value="v3_0_nlf">v3.0 · NLF-L Clinical (237 MB · 117 Optical-Mocap Markers)</option>
-                <option value="v3_1_fusion_classic">v3.1 · FusionNLF Classic (294 MB · NLF-L + SpinePose 2D)</option>
-                <option value="v4_0_fusion_va">v4.0 · FusionNLF View-Aware (294 MB · 3D Sagittal + 2D Coronal)</option>
-                <option value="v5_0_bioskel">v5.0 · NLF-L + BioSKEL-46DOF (239 MB · BioAMASS OpenSim)</option>
-                <option value="v5_1_fusion_bioskel">v5.1 · FusionNLF-VA + BioSKEL-46DOF (296 MB · Full Clinical Stack)</option>
+                <option value="v1_0_mp_full">v1.0 · MediaPipe 3D Full (9 MB · Balanced)</option>
+                <option value="v1_0_mp_heavy">v1.0 · MediaPipe 3D Heavy (30 MB · Higher Depth)</option>
+                <option value="v2_0_spinepose">v2.0 · DFKI SpinePose-L 2.1 (60 MB · 9 Explicit Vertebrae)</option>
+                <option value="v3_0_nlf">v3.0 · NLF-L Clinical (226 MB · 117 Optical-Mocap Markers)</option>
+                <option value="v3_1_fusion_classic">v3.1 · FusionNLF Classic (281 MB · NLF-L + SpinePose 2D)</option>
+                <option value="v4_0_fusion_va">v4.0 · FusionNLF View-Aware (281 MB · 3D Sagittal + 2D Coronal)</option>
+                <option value="v5_0_bioskel">v5.0 · NLF-L + BioSKEL-46DOF (228 MB · OpenSim Biomechanics)</option>
+                <option value="v5_1_fusion_bioskel">v5.1 · FusionNLF-VA + BioSKEL-46DOF (283 MB · Full Clinical Stack)</option>
               </select>
             </label>
             <label class="field">
-              <span>Inference Cadence (Optimization)</span>
+              <span>Inference Cadence</span>
               <select id="select-cadence">
                 <option value="0" selected>Max Speed (Full GPU rate)</option>
-                <option value="10">10 Hz (Balanced WebGPU)</option>
-                <option value="5">5 Hz (Smooth Clinical / Laptop)</option>
-                <option value="2">2 Hz (Cool Mobile / Full NLF-L)</option>
-                <option value="1">1 Hz (High-Precision Standing Check)</option>
+                <option value="10">10 Hz (Balanced)</option>
+                <option value="5">5 Hz (Smooth Clinical)</option>
+                <option value="2">2 Hz (Battery Saver / Mobile)</option>
+                <option value="1">1 Hz (Standing Assessment)</option>
                 <option value="-1">Manual Capture (Tap Analyze / A)</option>
               </select>
             </label>
           </div>
-          <p class="model-status-note" id="start-model-status">Checking local clinical ONNX models...</p>
+          <p class="model-status-note" id="start-model-status">
+            Models download automatically on first use and stay cached offline on your device.
+          </p>
           <button class="primary-btn" id="btn-start-camera">Start Live Posture Camera</button>
           <div class="secondary-row">
             <button class="ghost-btn" id="btn-demo-mode">Interactive 3D Demo</button>
@@ -308,7 +310,7 @@
           <p class="ios-hint hidden" id="ios-install-hint">
             Install on iPhone: tap <strong>Share</strong> → <strong>Add to Home Screen</strong> for fullscreen app mode.
           </p>
-          <p class="privacy-note">No video leaves your browser. GPU &amp; WASM accelerated locally.</p>
+          <p class="privacy-note">100% private — all video and 3D analysis runs directly on your device.</p>
         </div>
       </div>
 
@@ -343,12 +345,12 @@
                 <option value="v1_0_mp_lite" selected>v1.0 · MediaPipe Lite (5 MB)</option>
                 <option value="v1_0_mp_full">v1.0 · MediaPipe Full (9 MB)</option>
                 <option value="v1_0_mp_heavy">v1.0 · MediaPipe Heavy (30 MB)</option>
-                <option value="v2_0_spinepose">v2.0 · DFKI SpinePose-L 2.1 (62 MB)</option>
-                <option value="v3_0_nlf">v3.0 · NLF-L Clinical (237 MB)</option>
-                <option value="v3_1_fusion_classic">v3.1 · FusionNLF Classic (294 MB)</option>
-                <option value="v4_0_fusion_va">v4.0 · FusionNLF View-Aware (294 MB)</option>
-                <option value="v5_0_bioskel">v5.0 · NLF-L + BioSKEL-46DOF (239 MB)</option>
-                <option value="v5_1_fusion_bioskel">v5.1 · FusionNLF-VA + BioSKEL-46DOF (296 MB)</option>
+                <option value="v2_0_spinepose">v2.0 · DFKI SpinePose-L 2.1 (60 MB)</option>
+                <option value="v3_0_nlf">v3.0 · NLF-L Clinical (226 MB)</option>
+                <option value="v3_1_fusion_classic">v3.1 · FusionNLF Classic (281 MB)</option>
+                <option value="v4_0_fusion_va">v4.0 · FusionNLF View-Aware (281 MB)</option>
+                <option value="v5_0_bioskel">v5.0 · NLF-L + BioSKEL-46DOF (228 MB)</option>
+                <option value="v5_1_fusion_bioskel">v5.1 · FusionNLF-VA + BioSKEL-46DOF (283 MB)</option>
               </select>
             </label>
             <label class="setting-row">
@@ -363,11 +365,11 @@
               </select>
             </label>
             <label class="setting-row">
-              <span>ONNX Accelerator</span>
+              <span>Compute Backend</span>
               <select id="settings-ort-backend">
                 <option value="auto" selected>Auto (WebGPU → WASM)</option>
                 <option value="webgpu">WebGPU Only</option>
-                <option value="wasm">WASM SIMD Only</option>
+                <option value="wasm">CPU (WASM SIMD)</option>
               </select>
             </label>
             <label class="setting-row">
@@ -400,20 +402,10 @@
             </label>
             <div class="model-pack-box">
               <div class="model-pack-head">
-                <span>Clinical ONNX Model Pack (OPFS Cache)</span>
+                <span>Offline Model Cache</span>
                 <span class="badge-mono" id="opfs-status">Checking...</span>
               </div>
-              <label class="setting-row">
-                <span>Model Base URL</span>
-                <input id="settings-model-url" type="text" placeholder="./models/" />
-              </label>
-              <div class="model-pack-actions">
-                <label class="ghost-btn file-btn">
-                  Import Local .onnx File(s)
-                  <input id="input-onnx-files" type="file" accept=".onnx" multiple hidden />
-                </label>
-                <button class="ghost-btn" id="btn-clear-models" type="button">Clear Cache</button>
-              </div>
+              <button class="ghost-btn" id="btn-clear-models" type="button">Clear Cached Models</button>
             </div>
             <div class="sheet-footer">
               <button class="install-btn hidden" id="btn-install-settings">Install App on This Device</button>
