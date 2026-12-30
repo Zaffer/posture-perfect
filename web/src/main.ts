@@ -1,4 +1,5 @@
 import "./style.css";
+import { stampDemoNotice } from "./ui/legal";
 import { detectHardwareCapabilities, type HardwareCapabilities } from "./engine/capabilities";
 import {
   ClinicalPoseOrchestrator,
@@ -359,6 +360,7 @@ function capturePhoto(): void {
   if (!src.width || !src.height) return;
   triggerShutterFlash();
   const reportCanvas = buildClinicalSnapshotCanvas(src, lastMetrics);
+  stampDemoNotice(reportCanvas);
   capturesStudio.addPhotoFromCanvas(reportCanvas, lastMetrics, autoDownloadCaptures);
 }
 

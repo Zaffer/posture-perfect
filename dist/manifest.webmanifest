@@ -1,14 +1,14 @@
 {
-  "name": "Posture Perfect — Clinical 3D Spine",
+  "name": "Posture Perfect — 3D Pose & Spine Demo",
   "short_name": "Posture Perfect",
-  "description": "Real-time on-device 3D anatomical spine and posture assessment.",
+  "description": "Technology demonstration of real-time, on-device 3D pose and spine visualization.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#070d19",
   "theme_color": "#070d19",
-  "categories": ["health", "medical", "fitness"],
+  "categories": ["education", "utilities"],
   "icons": [
     {
       "src": "./icons/icon-192.png",

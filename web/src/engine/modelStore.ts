@@ -19,7 +19,7 @@ export const CLINICAL_MODELS: Record<ModelSpec["id"], ModelSpec> = {
   nlf: {
     id: "nlf",
     filename: "nlf_l_clinical_117_fp16.onnx",
-    label: "NLF-L Clinical (117 Markers)",
+    label: "NLF-L (117 Markers)",
     approxMb: 226,
     url: `${MODEL_CDN_BASE_URL}nlf_l_clinical_117_fp16.onnx`,
   },

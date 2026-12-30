@@ -389,7 +389,7 @@ export function buildClinicalSnapshotCanvas(
   ctx.fillText(
     metrics && metrics.valid
       ? `POSTURE PERFECT${ver} · Score ${metrics.postureScore}/100 (${metrics.facingLabel})`
-      : `POSTURE PERFECT${ver} · Clinical Snapshot`,
+      : `POSTURE PERFECT${ver} · Snapshot`,
     16,
     y0 + 28
   );
@@ -413,7 +413,7 @@ export function buildClinicalSnapshotCanvas(
     }
     ctx.fillStyle = "#38bdf8";
     ctx.font = `500 ${Math.round(13 * scale)}px Inter, system-ui, sans-serif`;
-    ctx.fillText(`Guidance: ${metrics.primaryCue}`, 16, y0 + (hasBio ? 110 : 84));
+    ctx.fillText(metrics.primaryCue, 16, y0 + (hasBio ? 110 : 84));
   }
   return out;
 }

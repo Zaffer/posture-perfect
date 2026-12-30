@@ -1,5 +1,5 @@
 /**
- * Clinical Captures Panel & Doctor's Annotation Studio.
+ * Captures Panel & Annotation Studio.
  * - Captures stills (PNG) and live recordings (WebM/MP4 via MediaRecorder) into a thumbnail gallery
  * - Multi-select batch download (or optional auto-download)
  * - Interactive annotation studio on photos OR paused video frames:
@@ -85,12 +85,12 @@ export class ClinicalCapturesStudio {
     this.backdrop.className = "modal-backdrop hidden";
     this.backdrop.id = "captures-modal";
     this.backdrop.innerHTML = `
-      <div class="modal-card captures-card" role="dialog" aria-modal="true" aria-label="Clinical Captures and Annotation Studio">
+      <div class="modal-card captures-card" role="dialog" aria-modal="true" aria-label="Captures and Annotation Studio">
         <!-- Gallery View -->
         <div id="cap-gallery-view" class="cap-view">
           <div class="sheet-head">
             <div>
-              <h2>Clinical Captures</h2>
+              <h2>Captures</h2>
               <div class="diag-sub" id="cap-count-summary">0 items · Select stills or videos to annotate &amp; download</div>
             </div>
             <button class="icon-btn" id="btn-close-cap" aria-label="Close captures">✕</button>
@@ -110,7 +110,7 @@ export class ClinicalCapturesStudio {
           <div class="cap-grid" id="cap-grid"></div>
         </div>
 
-        <!-- Lightbox & Doctor's Annotation Studio View -->
+        <!-- Lightbox & Annotation Studio View -->
         <div id="cap-viewer-view" class="cap-view hidden">
           <div class="sheet-head">
             <div class="cap-viewer-head-left">
@@ -128,7 +128,7 @@ export class ClinicalCapturesStudio {
               <button class="tool-btn" data-tool="line" title="Plumb / Reference Line">╱ Line</button>
               <button class="tool-btn" data-tool="pen" title="Freehand Pen">✎ Pen</button>
               <button class="tool-btn" data-tool="circle" title="Highlight Area">◯ Circle</button>
-              <button class="tool-btn" data-tool="text" title="Add Clinical Note">T Note</button>
+              <button class="tool-btn" data-tool="text" title="Add Note">T Note</button>
             </div>
             <div class="annot-subbar">
               <div class="color-swatches">
@@ -144,7 +144,7 @@ export class ClinicalCapturesStudio {
                 <button class="primary-btn sm" id="btn-annot-save">Save &amp; Download PNG</button>
               </div>
             </div>
-            <div class="annot-hint" id="annot-hint">Drag to draw a bold correction arrow on the image.</div>
+            <div class="annot-hint" id="annot-hint">Drag to draw an arrow on the image.</div>
             <div class="annot-canvas-wrap">
               <canvas id="annot-canvas"></canvas>
             </div>
@@ -227,7 +227,7 @@ export class ClinicalCapturesStudio {
         thumbUrl: url,
         score: metrics?.valid ? metrics.postureScore : null,
         facing: metrics?.valid ? metrics.facingLabel : "Snapshot",
-        summary: metrics?.valid ? metrics.primaryCue : "Clinical capture",
+        summary: metrics?.valid ? metrics.primaryCue : "Capture",
         selected: true,
       };
       this.items.unshift(item);
@@ -350,12 +350,12 @@ export class ClinicalCapturesStudio {
 
     // Annotation toolbar
     const hints: Record<DrawTool, string> = {
-      arrow: "Drag to draw a bold correction arrow.",
-      angle: "Tap 3 points (Point A → Vertex → Point B) to measure a clinical angle in degrees.",
+      arrow: "Drag to draw an arrow.",
+      angle: "Tap 3 points (Point A → Vertex → Point B) to measure an angle in degrees.",
       line: "Drag to draw a straight plumb or reference line.",
-      pen: "Draw freehand directly on the clinical image.",
+      pen: "Draw freehand directly on the image.",
       circle: "Drag outward from center to highlight an anatomical area.",
-      text: "Tap anywhere on the image to place a clinical note.",
+      text: "Tap anywhere on the image to place a note.",
     };
 
     this.backdrop.querySelectorAll<HTMLButtonElement>(".tool-btn").forEach((btn) => {
@@ -464,7 +464,7 @@ export class ClinicalCapturesStudio {
       const p = getPos(ev);
 
       if (this.activeTool === "text") {
-        const note = window.prompt("Enter clinical annotation note:");
+        const note = window.prompt("Enter a note:");
         if (note && note.trim()) {
           this.shapes.push({
             tool: "text",

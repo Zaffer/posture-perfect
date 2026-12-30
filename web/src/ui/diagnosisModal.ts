@@ -1,7 +1,7 @@
 /**
- * Interactive Clinical Diagnosis & Severity Explorer Modal.
- * Clicking any posture metric opens an anatomical side/front diagram with a
- * live severity slider so patients and clinicians can visualize Optimal -> Severe states.
+ * Interactive metric explorer modal.
+ * Shows what each estimated angle means, with a slider to see how the figure changes
+ * as the value moves away from the reference.
  */
 import type { PostureMetrics } from "../engine/types";
 
@@ -47,16 +47,16 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     optimalVal: 54,
     severityDir: "lower",
     description:
-      "Measures the angle between a horizontal line through C7 (base of neck) and the line to your ear tragus. Smaller angles indicate Forward Head Posture ('tech neck'), increasing cervical disc load.",
+      "The angle between a horizontal line through C7 (base of the neck) and the line to the ear. A smaller angle means the head sits further forward of the shoulders.",
     correctionTip:
-      "Perform a gentle chin tuck — glide your head straight backward over your shoulders without tilting your chin up or down.",
+      "In the reference position the ear sits roughly above the shoulder.",
     getLiveValue: (m) => (m?.valid ? m.cvaDeg : null),
     severityLabel: (v) =>
       v >= 50
-        ? { label: "Optimal Cervical Alignment", level: "good" }
+        ? { label: "Near Reference", level: "good" }
         : v >= 42
-          ? { label: "Mild–Moderate Forward Head", level: "warn" }
-          : { label: "Severe Forward Head Posture", level: "alert" },
+          ? { label: "Head Moderately Forward", level: "warn" }
+          : { label: "Head Well Forward", level: "alert" },
   },
   sva: {
     key: "sva",
@@ -70,16 +70,16 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     optimalVal: 1.0,
     severityDir: "higher",
     description:
-      "Horizontal distance between the C7 plumb line and the sacrum (S1). A large positive SVA means your upper torso is leaning forward ahead of your pelvis, increasing lower-back muscular strain.",
+      "Horizontal distance between a plumb line dropped from C7 and the sacrum (S1). A positive value means the upper torso sits forward of the pelvis.",
     correctionTip:
-      "Stack your ribcage directly over your pelvis, lengthen through the crown of your head, and distribute weight evenly across mid-foot.",
+      "In the reference position the ribcage sits roughly above the pelvis.",
     getLiveValue: (m) => (m?.valid ? m.svaCm : null),
     severityLabel: (v) =>
       Math.abs(v) <= 4
-        ? { label: "Balanced Sagittal Plumb", level: "good" }
+        ? { label: "Near Reference", level: "good" }
         : Math.abs(v) <= 7
-          ? { label: "Moderate Anterior Shift", level: "warn" }
-          : { label: "Significant Sagittal Imbalance", level: "alert" },
+          ? { label: "Moderate Offset from Plumb Line", level: "warn" }
+          : { label: "Large Offset from Plumb Line", level: "alert" },
   },
   kyphosis: {
     key: "kyphosis",
@@ -93,16 +93,16 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     optimalVal: 30,
     severityDir: "higher",
     description:
-      "Measures the natural outward curvature of your mid/upper back (T4 to T12). Excessive rounding (hyperkyphosis) narrows chest space and contributes to shoulder impingement.",
+      "The outward curve of the mid and upper back, estimated between T4 and T12. A larger angle means more rounding.",
     correctionTip:
-      "Lift your sternum gently upward, draw your shoulder blades slightly down and back, and avoid collapsing your ribcage.",
+      "The reference range used by this demo is 20° to 40°.",
     getLiveValue: (m) => (m?.valid ? m.thoracicKyphosisDeg : null),
     severityLabel: (v) =>
       v >= 20 && v <= 42
-        ? { label: "Healthy Thoracic Curve", level: "good" }
+        ? { label: "Near Reference", level: "good" }
         : v <= 54 && v >= 15
-          ? { label: "Moderate Upper-Back Rounding", level: "warn" }
-          : { label: "Marked Hyperkyphosis", level: "alert" },
+          ? { label: "Moderately Outside Reference", level: "warn" }
+          : { label: "Well Outside Reference", level: "alert" },
   },
   shoulders: {
     key: "shoulders",
@@ -116,16 +116,16 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     optimalVal: 0,
     severityDir: "abs",
     description:
-      "Angle of the shoulder girdle relative to true horizontal. Persistent asymmetry can reflect upper-trapezius tension, carrying habits, or functional spinal curvature.",
+      "The tilt of the line between the shoulders relative to horizontal.",
     correctionTip:
-      "Relax the elevated shoulder down away from your ear and balance weight evenly on both feet.",
+      "In the reference position both shoulders sit at the same height.",
     getLiveValue: (m) => (m?.valid ? m.shoulderObliquityDeg : null),
     severityLabel: (v) =>
       Math.abs(v) <= 2.5
-        ? { label: "Level Shoulder Girdle", level: "good" }
+        ? { label: "Level Shoulders", level: "good" }
         : Math.abs(v) <= 5.5
-          ? { label: "Mild Shoulder Asymmetry", level: "warn" }
-          : { label: "Notable Shoulder Tilt", level: "alert" },
+          ? { label: "Slight Shoulder Tilt", level: "warn" }
+          : { label: "Clear Shoulder Tilt", level: "alert" },
   },
   lordosis: {
     key: "lordosis",
@@ -139,16 +139,16 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     optimalVal: 48,
     severityDir: "abs",
     description:
-      "Measures the inward arch of your lower back (L1 to S1). Both excessive swayback (>65°) and flattened lumbar curve (<30°) alter spinal disc loading.",
+      "The inward curve of the lower back, estimated between L1 and S1. A larger angle means a deeper arch and a smaller angle a flatter one.",
     correctionTip:
-      "Engage your lower core lightly to find a neutral pelvic-lumbar arch—neither over-arched nor tucked flat.",
+      "The reference range used by this demo is 40° to 60°.",
     getLiveValue: (m) => (m?.valid ? m.lumbarLordosisDeg : null),
     severityLabel: (v) =>
       v >= 35 && v <= 62
-        ? { label: "Neutral Lumbar Arch", level: "good" }
+        ? { label: "Near Reference", level: "good" }
         : v >= 22 && v <= 72
-          ? { label: v < 35 ? "Flattened Lumbar Curve" : "Increased Lumbar Arch", level: "warn" }
-          : { label: v < 22 ? "Marked Lumbar Flattening" : "Severe Hyperlordosis", level: "alert" },
+          ? { label: v < 35 ? "Flatter than Reference" : "More Arched than Reference", level: "warn" }
+          : { label: v < 22 ? "Much Flatter than Reference" : "Much More Arched than Reference", level: "alert" },
   },
   pelvic: {
     key: "pelvic",
@@ -162,16 +162,16 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     optimalVal: 8,
     severityDir: "abs",
     description:
-      "Pitch angle of the pelvis (ASIS relative to PSIS). High anterior tilt ('pelvis tipping forward') drives lumbar swayback; posterior tilt flattens the lower spine.",
+      "The forward or backward pitch of the pelvis, estimated from front (ASIS) and back (PSIS) pelvic landmarks. A larger value means the pelvis tips further forward.",
     correctionTip:
-      "Imagine your pelvis as a level bowl of water—lightly engage glutes and lower abs to bring it to neutral.",
+      "The reference range used by this demo is 5° to 12°.",
     getLiveValue: (m) => (m?.valid ? m.pelvicTiltDeg : null),
     severityLabel: (v) =>
       v >= 3 && v <= 14
-        ? { label: "Neutral Pelvic Pitch", level: "good" }
+        ? { label: "Near Reference", level: "good" }
         : v >= -4 && v <= 20
-          ? { label: v > 14 ? "Moderate Anterior Tilt" : "Posterior Pelvic Tilt", level: "warn" }
-          : { label: v > 20 ? "Severe Anterior Pelvic Tilt" : "Marked Posterior Tilt", level: "alert" },
+          ? { label: v > 14 ? "Tipped Forward of Reference" : "Tipped Back of Reference", level: "warn" }
+          : { label: v > 20 ? "Well Forward of Reference" : "Well Back of Reference", level: "alert" },
   },
   head: {
     key: "head",
@@ -185,16 +185,16 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     optimalVal: 0,
     severityDir: "abs",
     description:
-      "Side-to-side tilt of the head measured between left and right ears. Chronic tilt strains the scalenes and upper cervical facet joints.",
+      "Side-to-side tilt of the head, estimated from the line between the ears.",
     correctionTip:
-      "Level your eyes and ears to the horizon and lengthen equally along both sides of your neck.",
+      "In the reference position both ears sit at the same height.",
     getLiveValue: (m) => (m?.valid ? m.headTiltDeg : null),
     severityLabel: (v) =>
       Math.abs(v) <= 3
-        ? { label: "Level Head Alignment", level: "good" }
+        ? { label: "Level Head", level: "good" }
         : Math.abs(v) <= 7
-          ? { label: "Mild Lateral Head Tilt", level: "warn" }
-          : { label: "Marked Lateral Head Tilt", level: "alert" },
+          ? { label: "Slight Head Tilt", level: "warn" }
+          : { label: "Clear Head Tilt", level: "alert" },
   },
   hips: {
     key: "hips",
@@ -208,16 +208,16 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     optimalVal: 0,
     severityDir: "abs",
     description:
-      "Side-to-side tilt across your left and right hip joints in the coronal plane. Hip drop or hiking often reflects uneven weight shift, leg-length difference, or lateral lumbar compensation.",
+      "Side-to-side tilt of the line between the hip joints relative to horizontal.",
     correctionTip:
-      "Distribute weight 50/50 across both feet, unlock your knees softly, and level both hip crests horizontally.",
+      "In the reference position both hips sit at the same height.",
     getLiveValue: (m) => (m?.valid ? m.hipObliquityDeg : null),
     severityLabel: (v) =>
       Math.abs(v) <= 2.5
-        ? { label: "Level Pelvis & Hips", level: "good" }
+        ? { label: "Level Hips", level: "good" }
         : Math.abs(v) <= 5.5
-          ? { label: "Mild Hip Obliquity", level: "warn" }
-          : { label: "Notable Hip Drop / Hike", level: "alert" },
+          ? { label: "Slight Hip Tilt", level: "warn" }
+          : { label: "Clear Hip Tilt", level: "alert" },
   },
 };
 
@@ -262,37 +262,37 @@ export class DiagnosisExplorerModal {
 
         <div class="diag-badges">
           <div class="diag-badge-box">
-            <span class="diag-badge-lbl">Your Live Reading</span>
+            <span class="diag-badge-lbl">Your Live Estimate</span>
             <span class="diag-badge-val" id="diag-live-val">--</span>
           </div>
           <div class="diag-badge-box">
-            <span class="diag-badge-lbl">Healthy Reference</span>
+            <span class="diag-badge-lbl">Demo Reference</span>
             <span class="diag-badge-val good" id="diag-ref-val">&gt; 50°</span>
           </div>
         </div>
 
         <div class="diag-canvas-wrap">
           <canvas id="diag-canvas" width="520" height="290"></canvas>
-          <div class="diag-overlay-pill" id="diag-sim-status">Optimal</div>
+          <div class="diag-overlay-pill" id="diag-sim-status">Near Reference</div>
         </div>
 
         <div class="diag-slider-block">
           <div class="diag-slider-head">
-            <span>Drag to Simulate Severity</span>
+            <span>Drag to Change the Value</span>
             <strong id="diag-sim-val">54°</strong>
           </div>
           <input id="diag-slider" type="range" min="26" max="60" step="0.5" value="54" />
           <div class="diag-presets">
-            <button class="diag-preset" data-preset="optimal">Optimal</button>
-            <button class="diag-preset" data-preset="mild">Mild</button>
-            <button class="diag-preset" data-preset="severe">Severe</button>
+            <button class="diag-preset" data-preset="optimal">Reference</button>
+            <button class="diag-preset" data-preset="mild">Moderate</button>
+            <button class="diag-preset" data-preset="severe">Large</button>
             <button class="diag-preset match" id="btn-diag-match">Match Mine</button>
           </div>
         </div>
 
         <p class="diag-desc" id="diag-desc"></p>
         <div class="diag-tip">
-          <strong>Clinical Correction Cue:</strong> <span id="diag-tip"></span>
+          <strong>For comparison:</strong> <span id="diag-tip"></span>
         </div>
       </div>
     `;
@@ -629,7 +629,7 @@ export class DiagnosisExplorerModal {
       if (v < 50) {
         this.drawArrow(ctx, earX - 6, earY - 12, earX - 58, earY - 12, "#f97316");
         ctx.fillStyle = "#fdba74";
-        ctx.fillText("Retract head", earX - 110, earY - 24);
+        ctx.fillText("Toward reference", earX - 118, earY - 24);
       }
     } else if (this.activeKey === "sva") {
       ctx.strokeStyle = col;
@@ -650,7 +650,7 @@ export class DiagnosisExplorerModal {
       if (v > 42) {
         this.drawArrow(ctx, t6[0] + 10, t6[1], t6[0] + 64, t6[1] - 16, "#f97316");
         ctx.fillStyle = "#fdba74";
-        ctx.fillText("Lift chest", t6[0] + 54, t6[1] - 24);
+        ctx.fillText("Toward reference", t6[0] + 40, t6[1] - 24);
       }
     } else if (this.activeKey === "lordosis") {
       const l3 = pts[5];
@@ -675,7 +675,7 @@ export class DiagnosisExplorerModal {
     ctx.fillStyle = "#64748b";
     ctx.font = "500 11px Inter, system-ui, sans-serif";
     ctx.fillText("Facing →", W - 76, H - 12);
-    ctx.fillText("Green dashed = Ideal Neutral", 14, H - 12);
+    ctx.fillText("Green dashed = Reference", 14, H - 12);
   }
 
   private drawCoronalDiagram(

@@ -2,6 +2,8 @@
 
 Real-time 3D anatomical skeleton & spine posture research workbench (Python-first on RTX GPU for rapid SOTA experimentation, architected to port cleanly to WebGPU/Three.js).
 
+> **Technology demonstration and research project.** Non-commercial. Not a medical device, not clinically validated, and not for clinical, professional, or commercial use. Output is an unvalidated estimate. See the [Disclaimer](legal/DISCLAIMER.md), [Terms of Use](legal/TERMS.md), [Privacy Notice](legal/PRIVACY.md), and [Third-Party Notices](legal/THIRD-PARTY-NOTICES.md). Several of the models used are licensed for non-commercial research only.
+
 > See [RESEARCH.md](RESEARCH.md) and `/research/` for our full Phase 0 survey of cutting-edge 3D skeleton, biomechanical spine, and browser inference methods, and [experiments/OVERNIGHT_BENCHMARK.md](experiments/OVERNIGHT_BENCHMARK.md) for quantitative head-to-head RTX 4090 results across all 7 estimators.
 
 ## Architecture (Built for Composability & Research)
@@ -20,7 +22,7 @@ FrameSource  ──►  PoseEstimator  ──►  PoseFilter  ──►  Skeleto
 | Estimator | Tech / Backbone | Key Capabilities |
 | :--- | :--- | :--- |
 | **`nlf`** *(Recommended Default)* | NeurIPS '24 Neural Localizer Fields v0.3.2 (PyTorch CUDA) | ~55–60 FPS on RTX 4090; **87 BML-MoVi optical-mocap markers** (`lasis`/`rasis`/`lpsis`/`rpsis` pelvic tilt, `sternum`, `clavicle`, `backneck`, `upperback`, `scapulae`) + SMPL+head_30 joints in true metric 3D camera space |
-| **`fusion_nlf`** | `nlf` + `spinepose` | ~30 FPS on RTX 4090; combines NLF's 3D pelvis/ribcage/depth with SpinePose's 9 explicit vertebral chain landmarks (best for scoliosis / lateral bend tracking) |
+| **`fusion_nlf`** | `nlf` + `spinepose` | ~30 FPS on RTX 4090; combines NLF's 3D pelvis/ribcage/depth with SpinePose's 9 explicit vertebral chain landmarks (best for lateral bend tracking) |
 | **`nlf_smpl`** | NLF v0.3.2 Embedded SMPL Fitter | ~25 FPS on RTX 4090; outputs parametric SMPL 24 joints + live translucent **3D body surface cloud** wrapping the skeleton |
 | **`nlf_skel`** | NLF + Official MPI **SKEL** (46-DOF OpenSim) | Fits official 46-DOF OpenSim SKEL (`weights/skel/skel_models_v1.1/`) to NLF's 3D body surface, exposing sliding scapulae, dual-bone forearm & real SKEL bone mesh |
 | **`spinepose`** | DFKI SpinePose 2.1 (`SpineTrack-37`, ONNX CUDA) | ~45–50 FPS; 9 explicit vertebral keypoints (`hip -> spine_01..05 -> neck -> neck_02..03`) + 3D lifting |
@@ -52,9 +54,9 @@ uv pip install -e ".[mediapipe,onnx-gpu,spinepose,nlf,web,dev]"
 .venv/bin/python experiments/run_full_benchmark.py
 ```
 
-## Static Mobile-Portrait Clinical Web App (`web/` -> `dist/`)
+## Static Mobile-Portrait Web Demo (`web/` -> `dist/`)
 
-A 100% client-side, mobile-portrait-first clinical web app built with Vite + TypeScript + Three.js + GPU/WASM MediaPipe (`@mediapipe/tasks-vision`), outputting a static site to `dist/` and auto-deployed to GitHub Pages via `.github/workflows/deploy-pages.yml`:
+A 100% client-side, mobile-portrait-first web demo built with Vite + TypeScript + Three.js + GPU/WASM MediaPipe (`@mediapipe/tasks-vision`), outputting a static site to `dist/` and auto-deployed to GitHub Pages via `.github/workflows/deploy-pages.yml`:
 
 ```bash
 cd web

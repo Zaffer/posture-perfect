@@ -128,33 +128,33 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
   let penalty = 0;
 
   if (cvaDeg < 48) {
-    flags.push(`Forward Head (${cvaDeg.toFixed(0)}°)`);
-    cues.push("Glide your chin gently backward ~2 cm to stack ears over shoulders");
+    flags.push(`Head Forward (${cvaDeg.toFixed(0)}°)`);
+    cues.push("Estimate: head sits forward of the shoulders");
     penalty += Math.min(30, (48 - cvaDeg) * 1.8);
   }
   if (thoracicKyphosisDeg > 45) {
-    flags.push(`Hyperkyphosis (${thoracicKyphosisDeg.toFixed(0)}°)`);
-    cues.push("Lift your sternum slightly and draw shoulder blades down & back");
+    flags.push(`Upper-Back Curve (${thoracicKyphosisDeg.toFixed(0)}°)`);
+    cues.push("Estimate: upper back is more rounded than the reference");
     penalty += Math.min(25, (thoracicKyphosisDeg - 45) * 1.3);
   }
   if (Math.abs(svaCm) > 5) {
     flags.push(`SVA Shift (${svaCm > 0 ? "+" : ""}${svaCm.toFixed(1)} cm)`);
     cues.push(
       svaCm > 0
-        ? "Bring your upper ribcage back over your pelvis along the plumb line"
-        : "Shift your upper torso gently forward over your pelvis"
+        ? "Estimate: upper torso sits forward of the pelvis"
+        : "Estimate: upper torso sits behind the pelvis"
     );
     penalty += Math.min(20, (Math.abs(svaCm) - 5) * 2.0);
   }
   if (!isSideProfile && shoulderObliquityDeg !== null && Math.abs(shoulderObliquityDeg) > 4) {
     const side = shoulderObliquityDeg > 0 ? "left" : "right";
     flags.push(`${side === "left" ? "Left" : "Right"} Shoulder High`);
-    cues.push(`Relax and lower your ${side} shoulder to level with the opposite side`);
+    cues.push(`Estimate: ${side} shoulder sits higher than the other`);
     penalty += Math.min(15, (Math.abs(shoulderObliquityDeg) - 4) * 1.5);
   }
   if (!isSideProfile && headTiltDeg !== null && Math.abs(headTiltDeg) > 6) {
     flags.push("Head Tilt");
-    cues.push("Level your gaze horizontally to straighten cervical alignment");
+    cues.push("Estimate: head is tilted to one side");
     penalty += Math.min(10, (Math.abs(headTiltDeg) - 6) * 1.0);
   }
 
@@ -176,7 +176,7 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
     facingLabel,
     postureScore,
     flags,
-    primaryCue: cues[0] ?? "Neutral spinal alignment — hold this relaxed, tall posture",
+    primaryCue: cues[0] ?? "Estimate: alignment is close to the reference",
     severity,
     versionTag: skel.versionTag,
     bioSkel: skel.bioSkel,
