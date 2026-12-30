@@ -5,15 +5,7 @@
  */
 import type { PostureMetrics } from "../engine/types";
 
-export type DiagnosisKey =
-  | "cva"
-  | "sva"
-  | "kyphosis"
-  | "shoulders"
-  | "lordosis"
-  | "pelvic"
-  | "head"
-  | "hips";
+export type DiagnosisKey = "cva" | "sva" | "kyphosis" | "shoulders" | "lordosis" | "pelvic" | "head" | "hips";
 
 interface DiagnosisSpec {
   key: DiagnosisKey;
@@ -48,8 +40,7 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     severityDir: "lower",
     description:
       "The angle between a horizontal line through C7 (base of the neck) and the line to the ear. A smaller angle means the head sits further forward of the shoulders.",
-    correctionTip:
-      "In the reference position the ear sits roughly above the shoulder.",
+    correctionTip: "In the reference position the ear sits roughly above the shoulder.",
     getLiveValue: (m) => (m?.valid ? m.cvaDeg : null),
     severityLabel: (v) =>
       v >= 50
@@ -71,8 +62,7 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     severityDir: "higher",
     description:
       "Horizontal distance between a plumb line dropped from C7 and the sacrum (S1). A positive value means the upper torso sits forward of the pelvis.",
-    correctionTip:
-      "In the reference position the ribcage sits roughly above the pelvis.",
+    correctionTip: "In the reference position the ribcage sits roughly above the pelvis.",
     getLiveValue: (m) => (m?.valid ? m.svaCm : null),
     severityLabel: (v) =>
       Math.abs(v) <= 4
@@ -94,8 +84,7 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     severityDir: "higher",
     description:
       "The outward curve of the mid and upper back, estimated between T4 and T12. A larger angle means more rounding.",
-    correctionTip:
-      "The reference range used by this demo is 20° to 40°.",
+    correctionTip: "The reference range used by this demo is 20° to 40°.",
     getLiveValue: (m) => (m?.valid ? m.thoracicKyphosisDeg : null),
     severityLabel: (v) =>
       v >= 20 && v <= 42
@@ -115,10 +104,8 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     maxVal: 14,
     optimalVal: 0,
     severityDir: "abs",
-    description:
-      "The tilt of the line between the shoulders relative to horizontal.",
-    correctionTip:
-      "In the reference position both shoulders sit at the same height.",
+    description: "The tilt of the line between the shoulders relative to horizontal.",
+    correctionTip: "In the reference position both shoulders sit at the same height.",
     getLiveValue: (m) => (m?.valid ? m.shoulderObliquityDeg : null),
     severityLabel: (v) =>
       Math.abs(v) <= 2.5
@@ -140,15 +127,17 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     severityDir: "abs",
     description:
       "The inward curve of the lower back, estimated between L1 and S1. A larger angle means a deeper arch and a smaller angle a flatter one.",
-    correctionTip:
-      "The reference range used by this demo is 40° to 60°.",
+    correctionTip: "The reference range used by this demo is 40° to 60°.",
     getLiveValue: (m) => (m?.valid ? m.lumbarLordosisDeg : null),
     severityLabel: (v) =>
       v >= 35 && v <= 62
         ? { label: "Near Reference", level: "good" }
         : v >= 22 && v <= 72
           ? { label: v < 35 ? "Flatter than Reference" : "More Arched than Reference", level: "warn" }
-          : { label: v < 22 ? "Much Flatter than Reference" : "Much More Arched than Reference", level: "alert" },
+          : {
+              label: v < 22 ? "Much Flatter than Reference" : "Much More Arched than Reference",
+              level: "alert",
+            },
   },
   pelvic: {
     key: "pelvic",
@@ -163,8 +152,7 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     severityDir: "abs",
     description:
       "The forward or backward pitch of the pelvis, estimated from front (ASIS) and back (PSIS) pelvic landmarks. A larger value means the pelvis tips further forward.",
-    correctionTip:
-      "The reference range used by this demo is 5° to 12°.",
+    correctionTip: "The reference range used by this demo is 5° to 12°.",
     getLiveValue: (m) => (m?.valid ? m.pelvicTiltDeg : null),
     severityLabel: (v) =>
       v >= 3 && v <= 14
@@ -184,10 +172,8 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     maxVal: 16,
     optimalVal: 0,
     severityDir: "abs",
-    description:
-      "Side-to-side tilt of the head, estimated from the line between the ears.",
-    correctionTip:
-      "In the reference position both ears sit at the same height.",
+    description: "Side-to-side tilt of the head, estimated from the line between the ears.",
+    correctionTip: "In the reference position both ears sit at the same height.",
     getLiveValue: (m) => (m?.valid ? m.headTiltDeg : null),
     severityLabel: (v) =>
       Math.abs(v) <= 3
@@ -207,10 +193,8 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
     maxVal: 12,
     optimalVal: 0,
     severityDir: "abs",
-    description:
-      "Side-to-side tilt of the line between the hip joints relative to horizontal.",
-    correctionTip:
-      "In the reference position both hips sit at the same height.",
+    description: "Side-to-side tilt of the line between the hip joints relative to horizontal.",
+    correctionTip: "In the reference position both hips sit at the same height.",
     getLiveValue: (m) => (m?.valid ? m.hipObliquityDeg : null),
     severityLabel: (v) =>
       Math.abs(v) <= 2.5
@@ -228,7 +212,7 @@ const LEVEL_COLORS = {
 };
 
 export class DiagnosisExplorerModal {
-  private backdrop: HTMLElement;
+  private backdrop: HTMLDialogElement;
   private titleEl: HTMLElement;
   private planeEl: HTMLElement;
   private descEl: HTMLElement;
@@ -247,8 +231,8 @@ export class DiagnosisExplorerModal {
   private latestMetrics: PostureMetrics | null = null;
 
   constructor() {
-    this.backdrop = document.createElement("div");
-    this.backdrop.className = "modal-backdrop hidden";
+    this.backdrop = document.createElement("dialog");
+    this.backdrop.className = "modal-backdrop";
     this.backdrop.id = "diagnosis-modal";
     this.backdrop.innerHTML = `
       <div class="modal-card diag-card" role="dialog" aria-modal="true" aria-labelledby="diag-title">
@@ -262,7 +246,7 @@ export class DiagnosisExplorerModal {
 
         <div class="diag-badges">
           <div class="diag-badge-box">
-            <span class="diag-badge-lbl">Your Live Estimate</span>
+            <span class="diag-badge-lbl">Current estimate</span>
             <span class="diag-badge-val" id="diag-live-val">--</span>
           </div>
           <div class="diag-badge-box">
@@ -278,7 +262,7 @@ export class DiagnosisExplorerModal {
 
         <div class="diag-slider-block">
           <div class="diag-slider-head">
-            <span>Drag to Change the Value</span>
+            <span>Simulate a reading</span>
             <strong id="diag-sim-val">54°</strong>
           </div>
           <input id="diag-slider" type="range" min="26" max="60" step="0.5" value="54" />
@@ -286,7 +270,7 @@ export class DiagnosisExplorerModal {
             <button class="diag-preset" data-preset="optimal">Reference</button>
             <button class="diag-preset" data-preset="mild">Moderate</button>
             <button class="diag-preset" data-preset="severe">Large</button>
-            <button class="diag-preset match" id="btn-diag-match">Match Mine</button>
+            <button class="diag-preset match" id="btn-diag-match">Match pose</button>
           </div>
         </div>
 
@@ -312,9 +296,6 @@ export class DiagnosisExplorerModal {
     this.btnMatchLive = this.backdrop.querySelector("#btn-diag-match") as HTMLButtonElement;
 
     this.backdrop.querySelector("#btn-close-diag")!.addEventListener("click", () => this.close());
-    this.backdrop.addEventListener("click", (ev) => {
-      if (ev.target === this.backdrop) this.close();
-    });
 
     this.slider.addEventListener("input", () => {
       this.simValue = Number(this.slider.value);
@@ -328,8 +309,10 @@ export class DiagnosisExplorerModal {
         if (preset === "optimal") {
           this.simValue = spec.optimalVal;
         } else if (preset === "mild") {
-          if (spec.severityDir === "lower") this.simValue = spec.optimalVal - (spec.optimalVal - spec.minVal) * 0.42;
-          else if (spec.severityDir === "higher") this.simValue = spec.optimalVal + (spec.maxVal - spec.optimalVal) * 0.45;
+          if (spec.severityDir === "lower")
+            this.simValue = spec.optimalVal - (spec.optimalVal - spec.minVal) * 0.42;
+          else if (spec.severityDir === "higher")
+            this.simValue = spec.optimalVal + (spec.maxVal - spec.optimalVal) * 0.45;
           else this.simValue = spec.optimalVal + (spec.maxVal - spec.optimalVal) * 0.45;
         } else {
           if (spec.severityDir === "lower") this.simValue = spec.minVal + 3;
@@ -352,40 +335,39 @@ export class DiagnosisExplorerModal {
     });
   }
 
-  updateLiveMetrics(m: PostureMetrics): void {
+  updateLiveMetrics(m: PostureMetrics | null): void {
     this.latestMetrics = m;
-    if (!this.backdrop.classList.contains("hidden")) {
+    if (this.backdrop.open) {
       this.refreshLiveBadge();
     }
   }
 
-  open(key: DiagnosisKey, currentMetrics: PostureMetrics | null): void {
+  open(key: DiagnosisKey, currentMetrics: PostureMetrics | null, title?: string): void {
     this.activeKey = key;
     this.latestMetrics = currentMetrics;
     const spec = DIAGNOSIS_SPECS[key];
 
-    this.titleEl.textContent = spec.title;
-    this.planeEl.textContent = spec.plane;
+    this.titleEl.textContent = title ?? spec.title;
+    this.planeEl.textContent = spec.title + " · " + spec.plane;
     this.descEl.textContent = spec.description;
     this.tipEl.textContent = spec.correctionTip;
     this.refBadgeEl.textContent = spec.normalRange;
 
     this.slider.min = String(spec.minVal);
     this.slider.max = String(spec.maxVal);
-    this.slider.step = spec.unit.includes("cm") ? "0.2" : "0.5";
+    this.slider.step = "0.1";
 
     const live = spec.getLiveValue(currentMetrics);
-    this.simValue =
-      live !== null ? Math.min(Math.max(live, spec.minVal), spec.maxVal) : spec.optimalVal;
+    this.simValue = live !== null ? Math.min(Math.max(live, spec.minVal), spec.maxVal) : spec.optimalVal;
     this.slider.value = String(this.simValue);
 
     this.refreshLiveBadge();
     this.renderDiagram();
-    this.backdrop.classList.remove("hidden");
+    this.backdrop.showModal();
   }
 
   close(): void {
-    this.backdrop.classList.add("hidden");
+    this.backdrop.close();
   }
 
   private refreshLiveBadge(): void {
@@ -412,7 +394,7 @@ export class DiagnosisExplorerModal {
     y1: number,
     x2: number,
     y2: number,
-    color: string
+    color: string,
   ): void {
     const ang = Math.atan2(y2 - y1, x2 - x1);
     const len = Math.hypot(x2 - x1, y2 - y1);
@@ -457,7 +439,7 @@ export class DiagnosisExplorerModal {
     ctx.clearRect(0, 0, W, H);
 
     // Subtle clinical grid background
-    ctx.fillStyle = "#060c18";
+    ctx.fillStyle = "#14201f";
     ctx.fillRect(0, 0, W, H);
     ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
     ctx.lineWidth = 1;
@@ -486,7 +468,7 @@ export class DiagnosisExplorerModal {
     W: number,
     H: number,
     v: number,
-    col: string
+    col: string,
   ): void {
     const cx = W * 0.46;
     const s1Y = H * 0.84;
@@ -608,7 +590,7 @@ export class DiagnosisExplorerModal {
     ctx.restore();
 
     // Metric-specific callouts & correction arrow
-    ctx.font = "600 12px Inter, system-ui, sans-serif";
+    ctx.font = "600 17px Inter, system-ui, sans-serif";
     if (this.activeKey === "cva") {
       // Horizontal line at C7
       ctx.strokeStyle = "rgba(248,250,252,0.5)";
@@ -672,10 +654,10 @@ export class DiagnosisExplorerModal {
     }
 
     // Direction label
-    ctx.fillStyle = "#64748b";
-    ctx.font = "500 11px Inter, system-ui, sans-serif";
-    ctx.fillText("Facing →", W - 76, H - 12);
-    ctx.fillText("Green dashed = Reference", 14, H - 12);
+    ctx.fillStyle = "#acc4bc";
+    ctx.font = "500 17px Inter, system-ui, sans-serif";
+    ctx.fillText("Facing →", W - 105, H - 12);
+    ctx.fillText("Dashed line shows the reference", 14, H - 12);
   }
 
   private drawCoronalDiagram(
@@ -683,7 +665,7 @@ export class DiagnosisExplorerModal {
     W: number,
     H: number,
     v: number,
-    col: string
+    col: string,
   ): void {
     const cx = W * 0.5;
     const shY = H * 0.52;
@@ -750,7 +732,7 @@ export class DiagnosisExplorerModal {
     ctx.fill();
     ctx.stroke();
     // Ear line
-    ctx.strokeStyle = this.activeKey === "head" ? col : "#64748b";
+    ctx.strokeStyle = this.activeKey === "head" ? col : "#acc4bc";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(-34, 4);
@@ -810,16 +792,12 @@ export class DiagnosisExplorerModal {
     }
 
     ctx.fillStyle = col;
-    ctx.font = "600 12px Inter, system-ui, sans-serif";
+    ctx.font = "600 17px Inter, system-ui, sans-serif";
     const lbl =
-      this.activeKey === "shoulders"
-        ? "Shoulder Tilt"
-        : this.activeKey === "hips"
-          ? "Hip Obliquity"
-          : "Head Tilt";
+      this.activeKey === "shoulders" ? "Shoulder Tilt" : this.activeKey === "hips" ? "Hip tilt" : "Head Tilt";
     ctx.fillText(`${lbl}: ${v >= 0 ? "+" : ""}${v.toFixed(1)}°`, 16, 26);
-    ctx.fillStyle = "#64748b";
-    ctx.font = "500 11px Inter, system-ui, sans-serif";
-    ctx.fillText("Green dashed = True Level / Plumb", 14, H - 12);
+    ctx.fillStyle = "#acc4bc";
+    ctx.font = "500 17px Inter, system-ui, sans-serif";
+    ctx.fillText("Dashed guides show level and vertical", 14, H - 12);
   }
 }

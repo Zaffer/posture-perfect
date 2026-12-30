@@ -7,7 +7,8 @@ export type ModelVariant = "lite" | "full" | "heavy";
 const MODEL_URLS: Record<ModelVariant, string> = {
   lite: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task",
   full: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task",
-  heavy: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task",
+  heavy:
+    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task",
 };
 
 const WASM_ROOT = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm";
@@ -79,7 +80,7 @@ export class BrowserPoseEngine {
     source: HTMLCanvasElement | HTMLVideoElement,
     timestampMs: number,
     width: number,
-    height: number
+    height: number,
   ): RawPoseEstimate {
     if (!this.landmarker) {
       return {
@@ -150,8 +151,12 @@ export class BrowserPoseEngine {
 }
 
 /** Smooth animated 360° synthetic standing posture demo (cycles between upright and forward-head slouch). */
-export function generateSyntheticDemoEstimate(tSec: number, intr: CameraIntrinsics): RawPoseEstimate {
-  const yaw = (tSec * 0.45) % (Math.PI * 2); // gentle 360° turnaround
+export function generateSyntheticDemoEstimate(
+  tSec: number,
+  intr: CameraIntrinsics,
+  fixedYaw?: number,
+): RawPoseEstimate {
+  const yaw = fixedYaw ?? (tSec * 0.45) % (Math.PI * 2); // gentle 360° turnaround
   const slouch = 0.5 * (1 - Math.cos(tSec * 0.9)); // 0 = neutral, 1 = forward-head slouch
   const cy = Math.cos(yaw);
   const sy = Math.sin(yaw);
@@ -175,7 +180,7 @@ export function generateSyntheticDemoEstimate(tSec: number, intr: CameraIntrinsi
     right_shoulder: toCam(0.19, -0.26, shFwd),
     left_ear: toCam(-0.075, -0.45 + 0.02 * slouch, fwdHead),
     right_ear: toCam(0.075, -0.45 + 0.02 * slouch, fwdHead),
-    nose: toCam(0.0, -0.44 + 0.02 * slouch, 0.10 + fwdHead),
+    nose: toCam(0.0, -0.44 + 0.02 * slouch, 0.1 + fwdHead),
     left_elbow: toCam(-0.23, 0.01, 0.01 + shFwd),
     right_elbow: toCam(0.23, 0.01, 0.01 + shFwd),
     left_wrist: toCam(-0.24, 0.27, 0.04 + shFwd),

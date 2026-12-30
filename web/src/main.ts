@@ -1,10 +1,10 @@
+/// <reference types="vite/client" />
 import "./style.css";
-import { stampDemoNotice } from "./ui/legal";
-import { detectHardwareCapabilities, type HardwareCapabilities } from "./engine/capabilities";
+import { stampDemoNotice, consent, hasAccepted } from "./ui/legal";
+import { detectHardwareCapabilities } from "./engine/capabilities";
 import {
   ClinicalPoseOrchestrator,
   ENGINE_VERSION_TAGS,
-  isOnnxEngine,
   type ClinicalEngineId,
 } from "./engine/clinicalOrchestrator";
 import { clearCachedModels, getCachedModelSizes } from "./engine/modelStore";
@@ -13,17 +13,16 @@ import type { OrtBackendPref } from "./engine/ortRuntime";
 import { generateSyntheticDemoEstimate } from "./engine/poseEngine";
 import { computePostureMetrics } from "./engine/postureMetrics";
 import { SpineSplineSolver } from "./engine/spineSolver";
-import {
-  makePortraitAwareIntrinsics,
-  type CameraIntrinsics,
-  type PostureMetrics,
-  type PostureSkeleton3D,
-} from "./engine/types";
+import { makePortraitAwareIntrinsics, type PostureMetrics, type PostureSkeleton3D } from "./engine/types";
 import { buildClinicalSnapshotCanvas } from "./render/arCanvas";
 import { DEFAULT_OVERLAY, type OverlayOptions } from "./render/overlay";
 import { ClinicalThreeViewer } from "./render/threeViewer";
 import { ClinicalCapturesStudio } from "./ui/capturesPanel";
-import { DiagnosisExplorerModal, type DiagnosisKey } from "./ui/diagnosisModal";
+
+import { icon, mountIcons } from "./ui/icons";
+import { Readings, compare, type Sample } from "./ui/readings";
+import "./sheets.css";
+import "./responsive.css";
 
 type SourceMode = "idle" | "camera" | "video" | "demo";
 type ViewMode = "ar" | "3d" | "split";
@@ -32,1000 +31,707 @@ interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 }
-
-const appEl = document.getElementById("app") as HTMLElement;
-const paneArEl = document.getElementById("pane-ar") as HTMLElement;
-const videoEl = document.getElementById("video") as HTMLVideoElement;
-const arCanvas = document.getElementById("ar-canvas") as HTMLCanvasElement;
-const arCtx = arCanvas.getContext("2d")!;
-const stageEl = document.getElementById("stage") as HTMLElement;
-const threeContainer = document.getElementById("three-container") as HTMLElement;
-const shutterFlash = document.getElementById("shutter-flash") as HTMLElement;
-
-const startOverlay = document.getElementById("start-overlay") as HTMLElement;
-const loadingOverlay = document.getElementById("loading-overlay") as HTMLElement;
-const loadingText = document.getElementById("loading-text") as HTMLElement;
-const loadingProgress = document.getElementById("loading-progress") as HTMLElement;
-const loadingBarFill = document.getElementById("loading-bar-fill") as HTMLElement;
-const settingsSheet = document.getElementById("settings-sheet") as HTMLElement;
-const framingGuide = document.getElementById("framing-guide") as HTMLElement;
-const framingText = document.getElementById("framing-text") as HTMLElement;
-const btnAnalyzeNow = document.getElementById("btn-analyze-now") as HTMLButtonElement;
-
-const recLivePill = document.getElementById("rec-live-pill") as HTMLElement;
-const recLiveTime = document.getElementById("rec-live-time") as HTMLElement;
-const btnRecord = document.getElementById("btn-record") as HTMLButtonElement;
-const btnRecordLabel = document.getElementById("btn-record-label") as HTMLElement;
-const capBadge = document.getElementById("cap-badge") as HTMLElement;
-
-// Keep the analyzed frame paired with its pose while the next frame is being estimated.
-const prepCanvas = document.createElement("canvas");
-const prepCtx = prepCanvas.getContext("2d", { willReadFrequently: false })!;
-let inferCanvas = document.createElement("canvas");
-let analyzedCanvas = document.createElement("canvas");
-
-const orchestrator = new ClinicalPoseOrchestrator();
-const poseFilter = new OneEuroPoseFilter();
-const solver = new SpineSplineSolver(175);
-const threeViewer = new ClinicalThreeViewer(threeContainer, document.querySelector("#atlas-preview")!);
-const diagnosisModal = new DiagnosisExplorerModal();
-
-function formatTimer(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+const el = (id: string) => document.getElementById(id)!;
+const input = (id: string) => el(id) as HTMLInputElement;
+const select = (id: string) => el(id) as HTMLSelectElement;
+const btn = (id: string) => el(id) as HTMLButtonElement;
+const dialog = (id: string) => el(id) as HTMLDialogElement;
+const all = (selector: string) => document.querySelectorAll<HTMLButtonElement>(selector);
+const on = (id: string, action: () => void) => (el(id).onclick = action);
+const open = (id: string) => dialog(id).showModal();
+function mark(selector: string, active: HTMLElement) {
+  all(selector).forEach((b) => b.setAttribute("aria-pressed", String(b === active)));
 }
-
-const capturesStudio = new ClinicalCapturesStudio({
-  onCountChange: (count) => {
-    capBadge.textContent = String(count);
-  },
-  onRecStateChange: (recording, elapsedSec) => {
-    recLivePill.classList.toggle("hidden", !recording);
-    recLiveTime.textContent = formatTimer(elapsedSec);
-    btnRecord.classList.toggle("recording", recording);
-    btnRecordLabel.textContent = recording ? formatTimer(elapsedSec) : "Rec";
-  },
+mountIcons();
+const stage = el("stage");
+const video = el("video") as HTMLVideoElement;
+const ar = el("ar") as HTMLCanvasElement;
+const context = ar.getContext("2d")!;
+const viewer = new ClinicalThreeViewer(el("orbit"), el("atlas-preview") as HTMLCanvasElement);
+const solver = new SpineSplineSolver(175);
+const orchestrator = new ClinicalPoseOrchestrator();
+const filter = new OneEuroPoseFilter();
+const hw = detectHardwareCapabilities();
+let source: SourceMode = "idle",
+  view: ViewMode = "3d",
+  accepted = hasAccepted();
+let requested: Exclude<SourceMode, "idle"> = "demo",
+  movie: File | undefined;
+let stream: MediaStream | undefined, url: string | undefined;
+let pose: PostureSkeleton3D | null = null,
+  metrics: PostureMetrics | null = null;
+let displayed: PostureSkeleton3D | null = null;
+let pending = document.createElement("canvas"),
+  frame = document.createElement("canvas");
+// A source change invalidates pending permission and model requests. A revision
+// also drops in-flight frames when pausing or changing the input transform.
+let epoch = 0,
+  revision = 0,
+  busy = false,
+  manual = true,
+  paused = false,
+  elapsed = 1.8,
+  lastAnalysis = 0,
+  lastRender = 0;
+let timer = 0,
+  remaining = 0,
+  lastTick = 0,
+  toastId = 0;
+let focus: string | undefined;
+const reads = new Readings((key) => {
+  focus = key;
 });
-
-let hwCaps: HardwareCapabilities | null = null;
-let sourceMode: SourceMode = "idle";
-let viewMode: ViewMode = "ar";
-let facingMode: "user" | "environment" = "user";
-let rotateDeg = 0;
-let mirrorVideo = true;
-let portraitFill = true;
-let autoDownloadCaptures = false;
-let activeEngine: ClinicalEngineId = "v1_0_mp_lite";
-let targetHz = 0; // 0 = Max Speed, >0 = throttled Hz, -1 = Manual Capture
-let ortBackendPref: OrtBackendPref = "auto";
-let activeStream: MediaStream | null = null;
-let activeVideoUrl: string | null = null;
-let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
-let demoStartMs = performance.now();
-
-// Async inference state. The orbit camera remains interactive between estimates.
-let inferenceBusy = false;
-let inferenceEpoch = 0;
-let frameRevision = 0;
-let lastInferenceStartMs = 0;
-let manualCapturePending = false;
-let lastSkeleton: PostureSkeleton3D | null = null;
-let lastMetrics: PostureMetrics | null = null;
-let inferMsEma = 0;
-let inferHzEma = 0;
-let lastInferDoneMs = 0;
-
 const overlays: Record<OverlayOptions["style"], OverlayOptions> = {
   skeleton: { ...DEFAULT_OVERLAY },
-  wireframe: { ...DEFAULT_OVERLAY, style: "wireframe", showRibs: false, showScapulae: false, showPlumb: true },
+  wireframe: {
+    ...DEFAULT_OVERLAY,
+    style: "wireframe",
+    showRibs: false,
+    showScapulae: false,
+    showPlumb: true,
+  },
   both: { ...DEFAULT_OVERLAY, style: "both", showPlumb: true },
 };
-let renderOpts = overlays.skeleton;
-
-// Initialize hardware capability badge & dedicated GPU card on load
-detectHardwareCapabilities().then((caps) => {
-  hwCaps = caps;
-  document.getElementById("hw-capability")!.textContent = caps.summary;
-  document.getElementById("settings-hw")!.textContent = caps.summary;
-  const apiLabel = caps.webgpu ? "WebGPU" : caps.webgl2 ? "WebGL2 GPU" : caps.wasmSimd ? "WASM SIMD" : "WASM CPU";
-  document.getElementById("rail-hw")!.textContent = apiLabel;
-  document.getElementById("val-gpu-type")!.textContent = apiLabel;
-  const gpuEl = document.getElementById("val-gpu-adapter")!;
-  gpuEl.textContent = caps.gpuName ?? apiLabel;
-  gpuEl.title = caps.summary;
+let options = overlays.skeleton;
+const activeCanvas = () => (view === "3d" ? viewer.domElement : ar);
+const names = { idle: "", demo: "Demo", camera: "Camera", video: "Video" };
+function toast(message: string) {
+  clearTimeout(toastId);
+  el("toast").textContent = message;
+  el("toast").hidden = false;
+  toastId = window.setTimeout(() => (el("toast").hidden = true), 3200);
+}
+const captures = new ClinicalCapturesStudio({
+  onCountChange(count) {
+    el("count").textContent = String(count);
+    el("count").hidden = !count;
+  },
+  onRecStateChange(active, sec) {
+    const label = active ? "Stop recording" : "Record";
+    const time = Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+    const b = btn("record");
+    b.classList.toggle("recording", active);
+    el("record-time").hidden = !active;
+    el("record-time").textContent = "REC " + time;
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    b.innerHTML = icon(active ? "stop" : "record") + "<span>" + (active ? time : label) + "</span>";
+    for (const id of ["view", "capture", "timer", "compare"]) btn(id).disabled = active;
+    if (!active) toast("Recording added to Captures");
+  },
 });
-
-async function refreshModelCacheStatus(autoSelectOnFirstLoad = false): Promise<void> {
-  const opfsEl = document.getElementById("opfs-status")!;
-  const sizes = await getCachedModelSizes();
-
-  const totalBytes = Object.values(sizes).reduce<number>((sum, n) => sum + (n ?? 0), 0);
-  if (totalBytes > 0) {
-    opfsEl.textContent = `${(totalBytes / 1e6).toFixed(0)} MB cached`;
-  } else {
-    opfsEl.textContent = "None cached yet";
-  }
-
-  if (autoSelectOnFirstLoad) setEngineSelectValue("v1_0_mp_lite");
+function layers() {
+  document.querySelectorAll<HTMLInputElement>("[data-layer]").forEach((box) => {
+    const key = box.dataset.layer as keyof OverlayOptions;
+    box.checked = Boolean(options[key]);
+    box.closest("label")!.hidden =
+      options.style === "skeleton" && ["showLevels", "showRotation"].includes(key);
+  });
+  el("heat").setAttribute("aria-pressed", String(options.heatmap));
+  const legend = options.heatmap
+    ? "Near <i></i> Far"
+    : options.style !== "skeleton" && options.showRotation
+      ? "Gold points back"
+      : "";
+  el("legend").hidden = !legend;
+  el("legend").innerHTML = legend;
 }
-
-function setEngineSelectValue(id: ClinicalEngineId): void {
-  activeEngine = id;
-  (document.getElementById("select-model") as HTMLSelectElement).value = id;
-  (document.getElementById("settings-model") as HTMLSelectElement).value = id;
-  const modelEl = document.getElementById("val-model");
-  if (modelEl) {
-    modelEl.textContent = ENGINE_VERSION_TAGS[id];
-    modelEl.title = ENGINE_VERSION_TAGS[id];
-  }
+function layerChange(key: string, checked: boolean) {
+  if (key === "heatmap" || key === "showGhost") Object.values(overlays).forEach((o) => (o[key] = checked));
+  else Object.assign(options, { [key]: checked });
+  layers();
 }
-
-void refreshModelCacheStatus(true);
-
-function setLoading(show: boolean, msg = "Loading model...", pct?: number): void {
-  loadingText.textContent = msg;
-  loadingOverlay.classList.toggle("hidden", !show);
-  if (show && pct !== undefined) {
-    loadingProgress.classList.remove("hidden");
-    loadingBarFill.style.width = `${Math.min(Math.max(pct, 0), 100)}%`;
-  } else {
-    loadingProgress.classList.add("hidden");
-  }
+for (const box of document.querySelectorAll<HTMLInputElement>("[data-layer]"))
+  box.onchange = () => layerChange(box.dataset.layer!, box.checked);
+on("heat", () => layerChange("heatmap", !options.heatmap));
+for (const b of all("[data-style]"))
+  b.onclick = () => {
+    options = overlays[b.dataset.style as OverlayOptions["style"]];
+    mark("[data-style]", b);
+    layers();
+  };
+for (const b of all("[data-preview]"))
+  b.onclick = () => {
+    viewer.previewAngle(b.dataset.preview!);
+    mark("[data-preview]", b);
+  };
+for (const b of all("[data-cam]"))
+  b.onclick = () => {
+    el("viewer").classList.toggle("fitted", b.dataset.cam === "full");
+    viewer.resize();
+    viewer.setCameraPreset(b.dataset.cam!, metrics?.facingAngleDeg);
+  };
+on("closer", () => viewer.zoom(0.8));
+on("farther", () => viewer.zoom(1.25));
+function setView(mode: ViewMode) {
+  stage.dataset.mode = view = mode;
+  mark("button[data-mode]", document.querySelector('[data-mode="' + mode + '"]:is(button)')!);
+  viewer.resize();
 }
-
-function getActiveCaptureCanvas(): HTMLCanvasElement {
-  return viewMode === "3d" ? threeViewer.domElement : arCanvas;
+for (const b of all("button[data-mode]"))
+  b.onclick = () => {
+    setView(b.dataset.mode as ViewMode);
+    dialog("view-menu").close();
+  };
+for (const b of all("[data-close]")) b.onclick = () => b.closest("dialog")!.close();
+for (const [id, sheet] of Object.entries({
+  layers: "layers-menu",
+  view: "view-menu",
+  timer: "timer-menu",
+  summary: "mobile-metrics",
+}))
+  on(id, () => open(sheet));
+on("library", () => captures.open());
+function cancelTimer() {
+  remaining = 0;
+  el("countdown").hidden = true;
+  btn("capture").innerHTML = icon("camera") + "Capture";
+  btn("record").disabled = false;
 }
-
-function resetFrameTracking(): void {
-  frameRevision++;
-  lastSkeleton = null;
-  manualCapturePending = true;
-  poseFilter.reset();
+function reset() {
+  revision++;
+  pose = displayed = null;
+  metrics = null;
+  filter.reset();
   orchestrator.resetTracking();
+  manual = true;
+  update();
 }
-
-function stopCurrentSource(): void {
-  if (capturesStudio.isRecording) {
-    capturesStudio.toggleRecording(getActiveCaptureCanvas(), lastMetrics, autoDownloadCaptures);
-  }
-  inferenceEpoch++;
-  inferenceBusy = false;
-  lastMetrics = null;
-  if (activeStream) {
-    activeStream.getTracks().forEach((t) => t.stop());
-    activeStream = null;
-  }
-  if (activeVideoUrl) {
-    URL.revokeObjectURL(activeVideoUrl);
-    activeVideoUrl = null;
-  }
-  videoEl.pause();
-  videoEl.srcObject = null;
-  videoEl.removeAttribute("src");
-  sourceMode = "idle";
-  resetFrameTracking();
-}
-
-async function ensureEngineLoaded(engineId: ClinicalEngineId): Promise<boolean> {
-  inferenceEpoch++;
-  inferenceBusy = false;
-  lastSkeleton = null;
-  manualCapturePending = true;
-  poseFilter.reset();
-  setLoading(true, `Initializing ${engineId}...`, 2);
-  try {
-    await orchestrator.init(engineId, {
-      mpDelegate: hwCaps?.preferredDelegate ?? "GPU",
-      ortPref: ortBackendPref,
-      onProgress: (msg, pct) => setLoading(true, msg, pct),
-    });
-    setEngineSelectValue(engineId);
-    const modelTag = ENGINE_VERSION_TAGS[engineId];
-    const modelEl = document.getElementById("val-model")!;
-    modelEl.textContent = modelTag;
-    modelEl.title = modelTag;
-
-    const backendParts = orchestrator.activeBackendLabel.split("·").map((s) => s.trim());
-    const accelOnly =
-      backendParts.length > 1
-        ? backendParts[backendParts.length - 1]
-        : hwCaps?.webgpu
-          ? "WebGPU"
-          : hwCaps?.webgl2
-            ? "WebGL2 GPU"
-            : "WASM SIMD";
-    document.getElementById("val-gpu-type")!.textContent = accelOnly;
-    document.getElementById("rail-hw")!.textContent = accelOnly;
-    void refreshModelCacheStatus(false);
-    return true;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    alert(`Could not load "${ENGINE_VERSION_TAGS[engineId]}":\n\n${msg}`);
-    return false;
-  } finally {
-    setLoading(false);
-  }
-}
-
-function setCadenceHz(hz: number): void {
-  targetHz = hz;
-  (document.getElementById("select-cadence") as HTMLSelectElement).value = String(hz);
-  (document.getElementById("settings-cadence") as HTMLSelectElement).value = String(hz);
-  btnAnalyzeNow.classList.toggle("hidden", hz !== -1);
-  if (hz === -1) manualCapturePending = true;
-}
-
-async function startCamera(): Promise<void> {
-  stopCurrentSource();
-  const hCm = Number((document.getElementById("input-height") as HTMLInputElement).value) || 175;
-  solver.setHeightCm(hCm);
-  orchestrator.setHeightCm(hCm);
-  (document.getElementById("settings-height") as HTMLInputElement).value = String(hCm);
-
-  const selectedEngine = (document.getElementById("select-model") as HTMLSelectElement)
-    .value as ClinicalEngineId;
-  const selectedCadence = Number(
-    (document.getElementById("select-cadence") as HTMLSelectElement).value
-  );
-  setCadenceHz(Number.isFinite(selectedCadence) ? selectedCadence : 0);
-
-  try {
-    const constraints: MediaStreamConstraints = {
-      audio: false,
-      video: {
-        facingMode: { ideal: facingMode },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30, max: 60 },
-      },
-    };
-    activeStream = await navigator.mediaDevices.getUserMedia(constraints);
-    videoEl.srcObject = activeStream;
-    await videoEl.play();
-
-    mirrorVideo = facingMode === "user";
-    (document.getElementById("chk-mirror") as HTMLInputElement).checked = mirrorVideo;
-
-    const ok = await ensureEngineLoaded(selectedEngine);
-    if (!ok) {
-      stopCurrentSource();
-      return;
-    }
-    sourceMode = "camera";
-    manualCapturePending = true;
-    startOverlay.classList.add("hidden");
-  } catch (err) {
-    setLoading(false);
-    alert(
-      `Camera could not be started (${err instanceof Error ? err.message : String(err)}).\n` +
-        `Please grant camera permission in your browser settings, or try Interactive 3D Demo.`
-    );
-  }
-}
-
-async function startVideoFile(file: File): Promise<void> {
-  stopCurrentSource();
-  const hCm = Number((document.getElementById("input-height") as HTMLInputElement).value) || 175;
-  solver.setHeightCm(hCm);
-  orchestrator.setHeightCm(hCm);
-  const selectedEngine = (document.getElementById("select-model") as HTMLSelectElement)
-    .value as ClinicalEngineId;
-  const selectedCadence = Number(
-    (document.getElementById("select-cadence") as HTMLSelectElement).value
-  );
-  setCadenceHz(Number.isFinite(selectedCadence) ? selectedCadence : 0);
-
-  activeVideoUrl = URL.createObjectURL(file);
-  videoEl.src = activeVideoUrl;
-  videoEl.loop = true;
-  await videoEl.play();
-  mirrorVideo = false;
-  (document.getElementById("chk-mirror") as HTMLInputElement).checked = false;
-
-  const ok = await ensureEngineLoaded(selectedEngine);
-  if (!ok) {
-    stopCurrentSource();
-    return;
-  }
-  sourceMode = "video";
-  manualCapturePending = true;
-  startOverlay.classList.add("hidden");
-}
-
-function startDemoMode(): void {
-  stopCurrentSource();
-  const hCm = Number((document.getElementById("input-height") as HTMLInputElement).value) || 175;
-  solver.setHeightCm(hCm);
-  demoStartMs = performance.now();
-  sourceMode = "demo";
-  document.getElementById("val-model")!.textContent = "Interactive 3D Demo";
-  startOverlay.classList.add("hidden");
-  setViewMode(window.innerWidth > window.innerHeight ? "split" : "3d");
-}
-
-function setViewMode(mode: ViewMode): void {
-  viewMode = mode;
-  stageEl.classList.remove("mode-ar", "mode-3d", "mode-split");
-  stageEl.classList.add(`mode-${mode}`);
-  document.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.mode === mode);
+function stop() {
+  epoch++;
+  if (captures.isRecording) captures.toggleRecording(activeCanvas(), metrics);
+  stream?.getTracks().forEach((t) => {
+    t.onended = null;
+    t.stop();
   });
-  requestAnimationFrame(() => threeViewer.resize());
+  stream = undefined;
+  video.pause();
+  video.srcObject = null;
+  video.removeAttribute("src");
+  video.load();
+  if (url) URL.revokeObjectURL(url);
+  url = undefined;
+  source = "idle";
+  cancelTimer();
+  reset();
+  frame.width = ar.width = 1;
+  pending = document.createElement("canvas");
+  el("viewer").classList.remove("fitted");
+  document.body.classList.remove("live");
+  dialog("busy").close();
+  el("entry").hidden = el("offline").hidden = false;
+  for (const id of ["studio", "switch", "stop"]) el(id).hidden = true;
+
+  document.body.classList.remove("expanded");
 }
-
-function triggerShutterFlash(): void {
-  shutterFlash.classList.add("flash");
-  requestAnimationFrame(() => {
-    setTimeout(() => shutterFlash.classList.remove("flash"), 50);
-  });
+function home() {
+  for (const d of document.querySelectorAll("dialog[open]")) (d as HTMLDialogElement).close();
+  stop();
+  movie = undefined;
+  window.scrollTo(0, 0);
 }
-
-function capturePhoto(): void {
-  const src = getActiveCaptureCanvas();
-  if (!src.width || !src.height) return;
-  triggerShutterFlash();
-  const reportCanvas = buildClinicalSnapshotCanvas(src, lastMetrics);
-  stampDemoNotice(reportCanvas);
-  capturesStudio.addPhotoFromCanvas(reportCanvas, lastMetrics, autoDownloadCaptures);
-}
-
-function toggleVideoRecord(): void {
-  const src = getActiveCaptureCanvas();
-  if (!src.width || !src.height) return;
-  capturesStudio.toggleRecording(src, lastMetrics, autoDownloadCaptures);
-}
-
-function drawPreparedVideoFrame(): { w: number; h: number; sensorLongSide: number } | null {
-  const vw = videoEl.videoWidth;
-  const vh = videoEl.videoHeight;
-  if (!vw || !vh) return null;
-
-  const sensorLongSide = Math.max(vw, vh);
-  const swap = rotateDeg === 90 || rotateDeg === 270;
-
-  let sx = 0;
-  const sy = 0;
-  let sw = vw;
-  const sh = vh;
-  const isPortraitViewport = window.innerHeight > window.innerWidth;
-  if (sourceMode === "camera" && portraitFill && isPortraitViewport && !swap) {
-    const paneW = paneArEl.clientWidth || window.innerWidth;
-    const paneH = paneArEl.clientHeight || window.innerHeight;
-    const paneAspect = paneW / Math.max(paneH, 1);
-    const srcAspect = vw / Math.max(vh, 1);
-    if (srcAspect > paneAspect * 1.03) {
-      const targetAspect = Math.min(Math.max(paneAspect, 0.42), 0.9);
-      sw = Math.min(vw, Math.max(160, Math.round(vh * targetAspect)));
-      sx = Math.round((vw - sw) * 0.5);
-    }
-  }
-
-  const outW = swap ? sh : sw;
-  const outH = swap ? sw : sh;
-
-  if (prepCanvas.width !== outW || prepCanvas.height !== outH) {
-    prepCanvas.width = outW;
-    prepCanvas.height = outH;
-  }
-
-  prepCtx.save();
-  prepCtx.setTransform(1, 0, 0, 1, 0, 0);
-  prepCtx.translate(outW * 0.5, outH * 0.5);
-  if (mirrorVideo) prepCtx.scale(-1, 1);
-  if (rotateDeg !== 0) prepCtx.rotate((rotateDeg * Math.PI) / 180);
-  prepCtx.drawImage(videoEl, sx, sy, sw, sh, -sw * 0.5, -sh * 0.5, sw, sh);
-  prepCtx.restore();
-
-  stageEl.classList.toggle("ar-portrait", outH > outW);
-  return { w: outW, h: outH, sensorLongSide };
-}
-
-function updateClinicalUI(m: PostureMetrics, hipsVisible: boolean): void {
-  lastMetrics = m;
-  diagnosisModal.updateLiveMetrics(m);
-
-  const scoreDot = document.getElementById("score-dot")!;
-  const scoreVal = document.getElementById("score-val")!;
-  const facingPill = document.getElementById("facing-pill")!;
-  const cueInd = document.getElementById("cue-indicator")!;
-  const cueText = document.getElementById("cue-text")!;
-
-  if (!m.valid) {
-    scoreDot.className = "score-dot";
-    scoreVal.textContent = "--";
-    facingPill.textContent = "Searching";
-    cueInd.className = "cue-indicator warn";
-    cueText.textContent = m.primaryCue;
-    framingGuide.classList.remove("hidden");
-    framingText.textContent = "Stand 1.8–2.5 m back so head & hips are in view";
-    return;
-  }
-
-  scoreDot.className = `score-dot ${m.severity}`;
-  scoreVal.textContent = String(m.postureScore);
-  facingPill.textContent = `${m.facingLabel} · ${Math.round(m.facingAngleDeg)}°`;
-  cueInd.className = `cue-indicator ${m.severity}`;
-  cueText.textContent = m.primaryCue;
-
-  if (!hipsVisible && sourceMode !== "demo") {
-    framingGuide.classList.remove("hidden");
-    framingText.textContent = "Upper body only — step back for full hip & lumbar tracking";
-  } else {
-    framingGuide.classList.add("hidden");
-  }
-
-  document.getElementById("val-cva")!.textContent = `${m.cvaDeg.toFixed(0)}°`;
-  document.getElementById("val-sva")!.textContent = `${m.svaCm >= 0 ? "+" : ""}${m.svaCm.toFixed(1)}cm`;
-  document.getElementById("val-kyph")!.textContent = `${m.thoracicKyphosisDeg.toFixed(0)}°`;
-  document.getElementById("val-sh")!.textContent =
-    m.shoulderObliquityDeg !== null
-      ? `${m.shoulderObliquityDeg >= 0 ? "+" : ""}${m.shoulderObliquityDeg.toFixed(1)}°`
-      : "--";
-
-  document.getElementById("val-lord")!.textContent = `${m.lumbarLordosisDeg.toFixed(0)}°`;
-  document.getElementById("val-pelv")!.textContent = `${m.pelvicTiltDeg >= 0 ? "+" : ""}${m.pelvicTiltDeg.toFixed(1)}°`;
-  document.getElementById("val-head")!.textContent =
-    m.headTiltDeg !== null ? `${m.headTiltDeg >= 0 ? "+" : ""}${m.headTiltDeg.toFixed(1)}°` : "--";
-  document.getElementById("val-hips")!.textContent =
-    m.hipObliquityDeg !== null
-      ? `${m.hipObliquityDeg >= 0 ? "+" : ""}${m.hipObliquityDeg.toFixed(1)}°`
-      : "--";
-
-  if (sourceMode === "demo") {
-    document.getElementById("val-fps")!.textContent = "Simulated pose";
-  } else if (inferMsEma > 0) {
-    const hzTxt = inferHzEma >= 10 ? `${Math.round(inferHzEma)}Hz` : `${inferHzEma.toFixed(1)}Hz`;
-    document.getElementById("val-fps")!.textContent = `${hzTxt} · ${Math.round(inferMsEma)}ms`;
-  }
-
-  // Update OpenSim BioSKEL-46DOF live telemetry strip when v5.0 / v5.1 is active
-  const bioStrip = document.getElementById("bioskel-strip")!;
-  if (m.bioSkel) {
-    bioStrip.classList.remove("hidden");
-    const b = m.bioSkel;
-    document.getElementById("bs-lumbar")!.textContent = `${b.lumbarExtDeg.toFixed(0)}° / ${b.lumbarBendDeg.toFixed(0)}°`;
-    document.getElementById("bs-thorax")!.textContent = `${b.thoraxExtDeg.toFixed(0)}° / ${b.thoraxBendDeg.toFixed(0)}°`;
-    document.getElementById("bs-head")!.textContent = `${b.headExtDeg.toFixed(0)}° / ${b.headTwistDeg.toFixed(0)}°`;
-    document.getElementById("bs-scap")!.textContent = `${b.scapulaElevLDeg.toFixed(0)}° / ${b.scapulaElevRDeg.toFixed(0)}°`;
-  } else {
-    bioStrip.classList.add("hidden");
-  }
-
-  document.getElementById("cell-cva")!.classList.toggle("warn", m.cvaDeg < 48);
-  document.getElementById("cell-sva")!.classList.toggle("warn", Math.abs(m.svaCm) > 5);
-  document.getElementById("cell-kyph")!.classList.toggle("warn", m.thoracicKyphosisDeg > 45);
-  document
-    .getElementById("cell-sh")!
-    .classList.toggle(
-      "warn",
-      m.shoulderObliquityDeg !== null && Math.abs(m.shoulderObliquityDeg) > 4
-    );
-  document
-    .getElementById("cell-lord")!
-    .classList.toggle("warn", m.lumbarLordosisDeg < 30 || m.lumbarLordosisDeg > 64);
-  document
-    .getElementById("cell-pelv")!
-    .classList.toggle("warn", m.pelvicTiltDeg < 2 || m.pelvicTiltDeg > 16);
-  document
-    .getElementById("cell-head")!
-    .classList.toggle("warn", m.headTiltDeg !== null && Math.abs(m.headTiltDeg) > 4.5);
-  document
-    .getElementById("cell-hips")!
-    .classList.toggle("warn", m.hipObliquityDeg !== null && Math.abs(m.hipObliquityDeg) > 4);
-}
-
-/** Non-blocking async clinical inference step decoupled from the 60 FPS video/AR display loop. */
-async function runAsyncInference(intr: CameraIntrinsics, nowMs: number): Promise<void> {
-  const epoch = inferenceEpoch;
-  const revision = frameRevision;
-  inferenceBusy = true;
-  lastInferenceStartMs = nowMs;
-
-  if (inferCanvas.width !== prepCanvas.width || inferCanvas.height !== prepCanvas.height) {
-    inferCanvas.width = prepCanvas.width;
-    inferCanvas.height = prepCanvas.height;
-  }
-  inferCanvas.getContext("2d")!.drawImage(prepCanvas, 0, 0);
-
-  try {
-    const raw = await orchestrator.estimate(inferCanvas, nowMs, intr);
-    if (epoch !== inferenceEpoch || revision !== frameRevision) return;
-
-    const doneMs = performance.now();
-    if (raw.inferenceMs > 0) {
-      inferMsEma = inferMsEma === 0 ? raw.inferenceMs : inferMsEma * 0.8 + raw.inferenceMs * 0.2;
-    }
-    if (lastInferDoneMs > 0) {
-      const hzInst = 1000 / Math.max(doneMs - lastInferDoneMs, 1);
-      inferHzEma = inferHzEma === 0 ? hzInst : inferHzEma * 0.8 + hzInst * 0.2;
-    }
-    lastInferDoneMs = doneMs;
-
-    const filt = poseFilter.apply(raw, doneMs / 1000);
-    const skel = solver.solve(filt, intr);
-    const metrics = computePostureMetrics(skel);
-    [analyzedCanvas, inferCanvas] = [inferCanvas, analyzedCanvas];
-    lastSkeleton = skel;
-
-    updateClinicalUI(metrics, skel.hipsVisible);
-  } catch (err) {
-    console.error("[PosturePerfect] Inference error:", err);
-  } finally {
-    if (epoch === inferenceEpoch) {
-      inferenceBusy = false;
-    }
-  }
-}
-
-function shouldTriggerInference(nowMs: number): boolean {
-  if (inferenceBusy) return false;
-  if (targetHz === -1) {
-    if (!manualCapturePending) return false;
-    manualCapturePending = false;
-    return true;
-  }
-  if (targetHz === 0) return true;
-  const minIntervalMs = 1000 / targetHz;
-  return nowMs - lastInferenceStartMs >= minIntervalMs;
-}
-
-function tick(nowMs: number): void {
-  requestAnimationFrame(tick);
-
-  if (sourceMode === "idle") return;
-
-  if (sourceMode === "demo") {
-    const w = 720;
-    const h = 1280;
-    if (arCanvas.width !== w || arCanvas.height !== h) {
-      arCanvas.width = w;
-      arCanvas.height = h;
-    }
-    stageEl.classList.add("ar-portrait");
-    const intr = makePortraitAwareIntrinsics(w, h, 53);
-    intr.cy = h * 0.385;
-    const est = generateSyntheticDemoEstimate((nowMs - demoStartMs) / 1000, intr);
-    const skel = solver.solve(est, intr);
-    const metrics = computePostureMetrics(skel);
-
-    threeViewer.render(skel, renderOpts, viewMode !== "3d" ? arCtx : null, null, viewMode !== "ar");
-    updateClinicalUI(metrics, true);
-    return;
-  }
-
-  if (videoEl.readyState >= 2) {
-    const dims = drawPreparedVideoFrame();
-    if (dims) {
-      const { w, h, sensorLongSide } = dims;
-      if (arCanvas.width !== w || arCanvas.height !== h) {
-        arCanvas.width = w;
-        arCanvas.height = h;
-      }
-      const intr = makePortraitAwareIntrinsics(w, h, 74, sensorLongSide);
-
-      if (shouldTriggerInference(nowMs)) {
-        void runAsyncInference(intr, nowMs);
-      }
-
-      const matched = analyzedCanvas.width === w && analyzedCanvas.height === h && lastSkeleton?.valid;
-      threeViewer.render(
-        matched ? lastSkeleton : null,
-        renderOpts,
-        viewMode !== "3d" ? arCtx : null,
-        matched ? analyzedCanvas : prepCanvas,
-        viewMode !== "ar"
-      );
-    }
-  }
-}
-
-// ============================================================================
-// Separated Diagnosis Drawer & Options Panel + Static Capture Actions
-// ============================================================================
-document.querySelectorAll<HTMLButtonElement>(".m-diag").forEach((card) => {
-  card.addEventListener("click", () => {
-    const key = card.dataset.diag as DiagnosisKey;
-    if (key) diagnosisModal.open(key, lastMetrics);
-  });
-});
-
-const btnToggleDiag = document.getElementById("btn-toggle-diag") as HTMLButtonElement;
-const btnPanelToggle = document.getElementById("btn-panel-toggle") as HTMLButtonElement;
-const btnFullscreen = document.getElementById("btn-fullscreen") as HTMLButtonElement;
-const iconFsEnter = document.getElementById("icon-fs-enter")!;
-const iconFsExit = document.getElementById("icon-fs-exit")!;
-
-function updateDockClearance(): void {
-  const dock = document.getElementById("clinical-dock")!;
-  document.documentElement.style.setProperty("--dock-clearance", `${dock.offsetHeight}px`);
-  requestAnimationFrame(() => threeViewer.resize());
-}
-new ResizeObserver(updateDockClearance).observe(document.getElementById("clinical-dock")!);
-
-function setDiagnosisOpen(on: boolean): void {
-  appEl.classList.toggle("diag-open", on);
-  btnToggleDiag.classList.toggle("active", on);
-  updateDockClearance();
-}
-
-function setOptionsPanelOpen(on: boolean): void {
-  appEl.classList.toggle("options-open", on);
-  btnPanelToggle.classList.toggle("active", on);
-  updateDockClearance();
-}
-
-// Default: On wide landscape desktop show Diagnosis + Options Side Rail; on portrait phone start clean (Diagnosis collapsed, Options closed or open -> open for quick view switcher, 1 tap to hide!)
-const isWideLandscape = window.matchMedia("(min-width: 860px) and (min-aspect-ratio: 11/10)").matches;
-setDiagnosisOpen(isWideLandscape);
-setOptionsPanelOpen(isWideLandscape);
-
-btnToggleDiag.addEventListener("click", () => {
-  setDiagnosisOpen(!appEl.classList.contains("diag-open"));
-  btnToggleDiag.blur();
-});
-
-btnPanelToggle.addEventListener("click", () => {
-  setOptionsPanelOpen(!appEl.classList.contains("options-open"));
-  btnPanelToggle.blur();
-});
-
-arCanvas.addEventListener("dblclick", () => {
-  if (sourceMode !== "idle") setOptionsPanelOpen(!appEl.classList.contains("options-open"));
-});
-
-// Static Top-Right Capture Controls (no duplicates anywhere else)
-const btnSnapshot = document.getElementById("btn-snapshot") as HTMLButtonElement;
-const btnCaptures = document.getElementById("btn-captures") as HTMLButtonElement;
-btnSnapshot.addEventListener("click", () => {
-  capturePhoto();
-  btnSnapshot.blur();
-});
-btnRecord.addEventListener("click", () => {
-  toggleVideoRecord();
-  btnRecord.blur();
-});
-btnCaptures.addEventListener("click", () => {
-  capturesStudio.open();
-  btnCaptures.blur();
-});
-
-function isNativeFullscreen(): boolean {
-  const doc = document as Document & { webkitFullscreenElement?: Element | null };
-  return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
-}
-
-function syncFullscreenUI(): void {
-  const active = isNativeFullscreen();
-  btnFullscreen.classList.toggle("active", active);
-  iconFsEnter.classList.toggle("hidden", active);
-  iconFsExit.classList.toggle("hidden", !active);
-  requestAnimationFrame(() => threeViewer.resize());
-}
-
-async function toggleFullscreen(): Promise<void> {
-  const doc = document as Document & {
-    webkitFullscreenElement?: Element | null;
-    webkitExitFullscreen?: () => Promise<void> | void;
-  };
-  const root = document.documentElement as HTMLElement & {
-    webkitRequestFullscreen?: () => Promise<void> | void;
-  };
-
-  if (isNativeFullscreen()) {
-    try {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
-    } catch {
-      // Ignore exit errors
-    }
-    syncFullscreenUI();
-    return;
-  }
-
-  if (root.requestFullscreen || root.webkitRequestFullscreen) {
-    try {
-      if (root.requestFullscreen) await root.requestFullscreen();
-      else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
-      syncFullscreenUI();
-      return;
-    } catch {
-      // Fall through if browser restricts fullscreen
-    }
-  }
-
-  // Fallback on iOS Safari: close both panels for maximum camera view
-  const anyOpen = appEl.classList.contains("options-open") || appEl.classList.contains("diag-open");
-  setOptionsPanelOpen(!anyOpen);
-  if (anyOpen) setDiagnosisOpen(false);
-}
-
-btnFullscreen.addEventListener("click", () => {
-  void toggleFullscreen();
-  btnFullscreen.blur();
-});
-document.addEventListener("fullscreenchange", syncFullscreenUI);
-document.addEventListener("webkitfullscreenchange", syncFullscreenUI);
-
-function anyModalOpen(): boolean {
-  const diagOpen = !document.getElementById("diagnosis-modal")?.classList.contains("hidden");
-  const capOpen = !document.getElementById("captures-modal")?.classList.contains("hidden");
-  const setOpen = !settingsSheet.classList.contains("hidden");
-  const startOpen = !startOverlay.classList.contains("hidden");
-  return diagOpen || capOpen || setOpen || startOpen;
-}
-
-window.addEventListener("keydown", (ev) => {
-  if (
-    ev.target instanceof HTMLInputElement ||
-    ev.target instanceof HTMLSelectElement ||
-    ev.target instanceof HTMLTextAreaElement
-  ) {
-    return;
-  }
-
-  if (ev.key === "Escape") {
-    diagnosisModal.close();
-    capturesStudio.close();
-    settingsSheet.classList.add("hidden");
-    return;
-  }
-
-  if (anyModalOpen()) return;
-
-  if (ev.code === "Space" && sourceMode !== "idle") {
-    ev.preventDefault();
-    capturePhoto();
-  } else if (ev.key === "Enter" && sourceMode !== "idle") {
-    ev.preventDefault();
-    toggleVideoRecord();
-  } else if (ev.key === "d" || ev.key === "D") {
-    setDiagnosisOpen(!appEl.classList.contains("diag-open"));
-  } else if (ev.key === "m" || ev.key === "M") {
-    setOptionsPanelOpen(!appEl.classList.contains("options-open"));
-  } else if (ev.key === "f" || ev.key === "F") {
-    void toggleFullscreen();
-  } else if ((ev.key === "a" || ev.key === "A") && targetHz === -1 && sourceMode !== "idle") {
-    manualCapturePending = true;
-  }
-});
-
-// ============================================================================
-// Standard Controls, Clinical Model Pack & Layer Sync
-// ============================================================================
-document.getElementById("btn-start-camera")!.addEventListener("click", () => void startCamera());
-document.getElementById("btn-demo-mode")!.addEventListener("click", () => startDemoMode());
-(document.getElementById("input-video-file") as HTMLInputElement).addEventListener("change", (ev) => {
-  const f = (ev.target as HTMLInputElement).files?.[0];
-  if (f) void startVideoFile(f);
-});
-
-btnAnalyzeNow.addEventListener("click", () => {
-  manualCapturePending = true;
-});
-
-document.getElementById("btn-flip-cam")!.addEventListener("click", () => {
-  facingMode = facingMode === "user" ? "environment" : "user";
-  if (sourceMode === "camera") void startCamera();
-});
-
-document.getElementById("btn-rotate")!.addEventListener("click", () => {
-  rotateDeg = (rotateDeg + 90) % 360;
-  resetFrameTracking();
-});
-
-document.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((btn) => {
-  btn.addEventListener("click", () => setViewMode((btn.dataset.mode as ViewMode) ?? "ar"));
-});
-
-document.querySelectorAll<HTMLButtonElement>(".chip").forEach((btn) => {
-  btn.addEventListener("click", () => threeViewer.setCameraPreset(btn.dataset.cam ?? "front"));
-});
-
-const btnGhost = document.getElementById("btn-ghost")!;
-btnGhost.addEventListener("click", () => {
-  renderOpts.showGhost = !renderOpts.showGhost;
-  btnGhost.classList.toggle("active-ghost", renderOpts.showGhost);
-  btnGhost.setAttribute("aria-pressed", String(renderOpts.showGhost));
-});
-
-const btnHeat = document.getElementById("btn-heat")!;
-btnHeat.addEventListener("click", () => {
-  renderOpts.heatmap = !renderOpts.heatmap;
-  btnHeat.classList.toggle("active-heat", renderOpts.heatmap);
-  btnHeat.setAttribute("aria-pressed", String(renderOpts.heatmap));
-  document.getElementById("heat-legend")!.hidden = !renderOpts.heatmap;
-});
-
-type LayerKey = "ribs" | "scap" | "plumb" | "labels";
-const layerCheckboxIds: Record<LayerKey, string> = {
-  ribs: "chk-ribs",
-  scap: "chk-scap",
-  plumb: "chk-plumb",
-  labels: "chk-labels",
+el("home").onclick = (e) => {
+  e.preventDefault();
+  home();
 };
-
-function setLayerVisible(layer: LayerKey, visible: boolean): void {
-  if (layer === "ribs") renderOpts.showRibs = visible;
-  else if (layer === "scap") renderOpts.showScapulae = visible;
-  else if (layer === "plumb") renderOpts.showPlumb = visible;
-  else if (layer === "labels") renderOpts.showLabels = visible;
-
-  const chk = document.getElementById(layerCheckboxIds[layer]) as HTMLInputElement;
-  if (chk) chk.checked = visible;
-  const chip = document.querySelector<HTMLButtonElement>(`.layer-chip[data-layer="${layer}"]`);
-  if (chip) chip.classList.toggle("active", visible);
+on("switch", home);
+on("stop", home);
+// Native modal dialogs make the header inert, so provide the same stop action inside.
+for (const sheet of document.querySelectorAll<HTMLDialogElement>("dialog:not(#busy,#consent,#problem)")) {
+  const stopButton = document.createElement("button");
+  stopButton.className = "stop-in-sheet danger";
+  stopButton.innerHTML = icon("stop") + "Stop camera";
+  stopButton.onclick = home;
+  sheet.append(stopButton);
 }
-
-(Object.keys(layerCheckboxIds) as LayerKey[]).forEach((layer) => {
-  const chk = document.getElementById(layerCheckboxIds[layer]) as HTMLInputElement;
-  chk.addEventListener("change", () => setLayerVisible(layer, chk.checked));
-});
-
-document.querySelectorAll<HTMLButtonElement>(".layer-chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    const layer = chip.dataset.layer as LayerKey;
-    const next = !chip.classList.contains("active");
-    setLayerVisible(layer, next);
-  });
-});
-
-const styles = document.querySelectorAll<HTMLButtonElement>("[data-style]");
-const rotationBtn = document.getElementById("btn-rotation")!;
-const levelsBtn = document.getElementById("btn-levels")!;
-
-function syncGuides() {
-  document.getElementById("guide-controls")!.hidden = renderOpts.style === "skeleton";
-  document.getElementById("rear-key")!.hidden = !renderOpts.showRotation;
-  rotationBtn.setAttribute("aria-pressed", String(renderOpts.showRotation));
-  levelsBtn.setAttribute("aria-pressed", String(renderOpts.showLevels));
+dialog("busy").oncancel = home;
+document.querySelector<HTMLButtonElement>("[data-cancel]")!.onclick = home;
+window.addEventListener("pagehide", home);
+function fail(title: string, message: string) {
+  stop();
+  for (const d of document.querySelectorAll("dialog[open]")) (d as HTMLDialogElement).close();
+  el("failure").textContent = title;
+  el("problem").querySelector("p")!.textContent = message;
+  open("problem");
 }
-
-rotationBtn.addEventListener("click", () => {
-  renderOpts.showRotation = !renderOpts.showRotation;
-  syncGuides();
-});
-levelsBtn.addEventListener("click", () => {
-  renderOpts.showLevels = !renderOpts.showLevels;
-  syncGuides();
-});
-styles.forEach((button) => {
-  button.addEventListener("click", () => {
-    const next = overlays[button.dataset.style as OverlayOptions["style"]];
-    next.heatmap = renderOpts.heatmap;
-    next.showGhost = renderOpts.showGhost;
-    renderOpts = next;
-    styles.forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
-    syncGuides();
-    setLayerVisible("ribs", next.showRibs);
-    setLayerVisible("scap", next.showScapulae);
-    setLayerVisible("labels", next.showLabels);
-    setLayerVisible("plumb", next.showPlumb);
-  });
-});
-
-// Settings Sheet
-document.getElementById("btn-settings")!.addEventListener("click", () => {
-  settingsSheet.classList.remove("hidden");
-  void refreshModelCacheStatus(false);
-});
-document.getElementById("btn-close-settings")!.addEventListener("click", () => {
-  settingsSheet.classList.add("hidden");
-});
-settingsSheet.addEventListener("click", (ev) => {
-  if (ev.target === settingsSheet) settingsSheet.classList.add("hidden");
-});
-
-(document.getElementById("settings-height") as HTMLInputElement).addEventListener("change", (ev) => {
-  const val = Number((ev.target as HTMLInputElement).value) || 175;
-  solver.setHeightCm(val);
-  orchestrator.setHeightCm(val);
-  resetFrameTracking();
-});
-
-(document.getElementById("settings-model") as HTMLSelectElement).addEventListener("change", (ev) => {
-  const v = (ev.target as HTMLSelectElement).value as ClinicalEngineId;
-  setEngineSelectValue(v);
-  if (sourceMode === "camera" || sourceMode === "video") {
-    void ensureEngineLoaded(v);
+function pause(value: boolean) {
+  paused = value;
+  revision++;
+  if (source === "video") {
+    if (value) video.pause();
+    else void video.play();
   }
-});
-
-(document.getElementById("select-cadence") as HTMLSelectElement).addEventListener("change", (ev) => {
-  setCadenceHz(Number((ev.target as HTMLSelectElement).value));
-});
-(document.getElementById("settings-cadence") as HTMLSelectElement).addEventListener("change", (ev) => {
-  setCadenceHz(Number((ev.target as HTMLSelectElement).value));
-});
-
-(document.getElementById("settings-ort-backend") as HTMLSelectElement).addEventListener("change", (ev) => {
-  ortBackendPref = (ev.target as HTMLSelectElement).value as OrtBackendPref;
-  if (isOnnxEngine(activeEngine) && (sourceMode === "camera" || sourceMode === "video")) {
-    void ensureEngineLoaded(activeEngine);
+  const label = value ? "Resume" : "Pause";
+  btn("pause").title = label;
+  btn("pause").setAttribute("aria-label", label);
+  btn("pause").innerHTML = icon(value ? "play" : "pause");
+  el("source").textContent = names[source] + (paused ? " · Paused" : "");
+  if (paused) manual = false;
+}
+on("pause", () => pause(!paused));
+function showStudio(mode: Exclude<SourceMode, "idle">) {
+  dialog("busy").close();
+  source = mode;
+  elapsed = 1.8;
+  el("entry").hidden = true;
+  el("studio").hidden = false;
+  el("offline").hidden = mode === "camera";
+  el("stop").hidden = el("flip").hidden = mode !== "camera";
+  el("switch").hidden = mode === "camera";
+  document.body.classList.toggle("live", mode === "camera");
+  el("analyze").hidden = mode === "demo" || select("rate").value !== "-1";
+  setView(mode === "demo" ? "3d" : "ar");
+  viewer.setCameraPreset("studio");
+  pause(mode === "demo" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  layers();
+  window.scrollTo(0, 0);
+}
+function scale() {
+  const h = Math.min(220, Math.max(120, Number(input("height").value) || 175));
+  input("height").value = String(h);
+  solver.setHeightCm(h);
+  orchestrator.setHeightCm(h);
+}
+// Serialize access to the shared inference engine, including a cancelled load.
+let initializing = Promise.resolve();
+async function start(mode: Exclude<SourceMode, "idle">) {
+  stop();
+  scale();
+  const id = epoch;
+  if (mode === "demo") {
+    showStudio(mode);
+    return;
   }
+  const camera = mode === "camera";
+  const progress = (msg: string, pct?: number) => {
+    if (id !== epoch) return;
+    el("progress").textContent = msg;
+    const bar = document.querySelector("progress")!;
+    if (pct === undefined) bar.removeAttribute("value");
+    else bar.value = pct / 100;
+  };
+  progress(camera ? "Waiting for camera access…" : "Opening video…");
+  open("busy");
+  let loading = false;
+  try {
+    if (camera) {
+      if (!navigator.mediaDevices) throw new Error("Open this page over HTTPS to use the camera.");
+      const acquired = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: select("facing").value },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      });
+      if (id !== epoch) {
+        acquired.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream = acquired;
+      video.srcObject = stream;
+      stream.getVideoTracks()[0].onended = () =>
+        fail("Camera disconnected", "Reconnect the camera and try again.");
+    } else {
+      url = URL.createObjectURL(movie!);
+      video.src = url;
+      video.loop = true;
+    }
+    await video.play();
+    if (id !== epoch) return;
+    loading = true;
+    const engine = select("engine").value as ClinicalEngineId;
+    const caps = await hw;
+    if (id !== epoch) return;
+    const task = initializing.then(() =>
+      id === epoch
+        ? orchestrator.init(engine, {
+            mpDelegate: caps.preferredDelegate,
+            ortPref: select("backend").value as OrtBackendPref,
+            onProgress: progress,
+          })
+        : undefined,
+    );
+    initializing = task.catch(() => {});
+    await task;
+    if (id === epoch) showStudio(mode);
+  } catch (error) {
+    if (id !== epoch) return;
+    const name = error instanceof Error ? error.name : "";
+    fail(
+      loading ? "Model unavailable" : camera ? "Camera unavailable" : "Video unavailable",
+      loading
+        ? "Check your connection or choose a different pose model in Settings."
+        : !camera
+          ? "Choose a video your browser can play."
+          : name === "NotAllowedError"
+            ? "Allow camera access for this site in your browser settings, then try again."
+            : name === "NotFoundError"
+              ? "Connect a camera and try again."
+              : "Close other apps using the camera and check access. A secure connection is required.",
+    );
+  }
+}
+function choose() {
+  if (requested === "video") input("file").click();
+  else void start(requested);
+}
+for (const b of all("[data-source]"))
+  b.onclick = () => {
+    dialog("problem").close();
+    requested = b.dataset.source as typeof requested;
+    if (accepted) choose();
+    else {
+      input("agree").checked = false;
+      btn("continue").disabled = true;
+      btn("continue").textContent =
+        "Continue to " + { camera: "camera", demo: "demo", video: "video picker" }[requested];
+      open("consent");
+    }
+  };
+input("agree").onchange = () => (btn("continue").disabled = !input("agree").checked);
+on("continue", () => {
+  if (!input("agree").checked) return;
+  consent(true);
+  accepted = true;
+  dialog("consent").close();
+  choose();
 });
-
-document.getElementById("btn-clear-models")!.addEventListener("click", async () => {
+input("file").onchange = () => {
+  if (!accepted) return;
+  const file = input("file").files?.[0];
+  if (file) {
+    movie = file;
+    input("file").value = "";
+    void start("video");
+  }
+};
+on("retry", () => {
+  dialog("problem").close();
+  if (requested === "video") choose();
+  else void start(requested);
+});
+on("withdraw", () => {
+  accepted = false;
+  consent(false);
+  home();
+  toast("Consent withdrawn");
+});
+function flip() {
+  input("mirror").checked = select("facing").value === "user";
+  if (source === "camera") {
+    dialog("preferences").close();
+    void start("camera");
+  }
+}
+on("flip", () => {
+  dialog("view-menu").close();
+  select("facing").value = select("facing").value === "user" ? "environment" : "user";
+  flip();
+});
+select("facing").onchange = flip;
+input("height").onchange = () => {
+  scale();
+  reset();
+};
+select("rotation").onchange = reset;
+select("rate").onchange = () => {
+  el("analyze").hidden = source === "demo" || select("rate").value !== "-1";
+  manual = true;
+};
+on("analyze", () => {
+  pause(false);
+  manual = true;
+});
+for (const [id, name] of Object.entries(ENGINE_VERSION_TAGS)) select("engine").add(new Option(name, id));
+select("engine").value = "v1_0_mp_lite";
+select("engine").onchange = select("backend").onchange = () => {
+  if (source === "camera" || source === "video") {
+    dialog("preferences").close();
+    void start(source);
+  }
+};
+async function storage() {
+  const sizes = await getCachedModelSizes();
+  const mb = Object.values(sizes).reduce<number>((n, s) => n + (s ?? 0), 0) / 1e6;
+  btn("clear").textContent = "Clear models (" + Math.round(mb) + " MB)";
+  btn("clear").disabled = mb === 0;
+}
+on("settings", async () => {
+  open("preferences");
+  el("device").textContent = (await hw).summary + " · Larger models download on first use.";
+  void storage();
+});
+on("clear", async () => {
   await clearCachedModels();
-  await refreshModelCacheStatus(false);
+  await storage();
 });
-
-(document.getElementById("chk-portrait-fill") as HTMLInputElement).addEventListener("change", (ev) => {
-  portraitFill = (ev.target as HTMLInputElement).checked;
-  resetFrameTracking();
-});
-(document.getElementById("chk-mirror") as HTMLInputElement).addEventListener("change", (ev) => {
-  mirrorVideo = (ev.target as HTMLInputElement).checked;
-  resetFrameTracking();
-});
-(document.getElementById("chk-auto-dl") as HTMLInputElement).addEventListener("change", (ev) => {
-  autoDownloadCaptures = (ev.target as HTMLInputElement).checked;
-});
-
-document.getElementById("btn-switch-source")!.addEventListener("click", () => {
-  settingsSheet.classList.add("hidden");
-  stopCurrentSource();
-  startOverlay.classList.remove("hidden");
-});
-
-window.addEventListener("orientationchange", () => {
-  resetFrameTracking();
-  setTimeout(() => threeViewer.resize(), 150);
-});
-
-// ============================================================================
-// PWA Install Prompt & Offline Service Worker Registration
-// ============================================================================
-const btnInstallApp = document.getElementById("btn-install-app") as HTMLButtonElement;
-const btnInstallSettings = document.getElementById("btn-install-settings") as HTMLButtonElement;
-const iosInstallHint = document.getElementById("ios-install-hint") as HTMLElement;
-
-const isStandalone =
-  window.matchMedia("(display-mode: standalone)").matches ||
-  Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
-
-if (isIOS && !isStandalone) {
-  iosInstallHint.classList.remove("hidden");
+function sample(time: number, yaw = 0) {
+  const intr = makePortraitAwareIntrinsics(720, 1280, 53);
+  intr.cy = 1280 * 0.385;
+  return solver.solve(generateSyntheticDemoEstimate(time, intr, yaw), intr);
 }
-
-window.addEventListener("beforeinstallprompt", (ev) => {
-  ev.preventDefault();
-  deferredInstallPrompt = ev as BeforeInstallPromptEvent;
-  if (!isStandalone) {
-    btnInstallApp.classList.remove("hidden");
-    btnInstallSettings.classList.remove("hidden");
-  }
-});
-
-window.addEventListener("appinstalled", () => {
-  deferredInstallPrompt = null;
-  btnInstallApp.classList.add("hidden");
-  btnInstallSettings.classList.add("hidden");
-  iosInstallHint.classList.add("hidden");
-});
-
-async function triggerInstallPrompt(): Promise<void> {
-  if (!deferredInstallPrompt) return;
-  await deferredInstallPrompt.prompt();
-  const choice = await deferredInstallPrompt.userChoice;
-  if (choice.outcome === "accepted") {
-    deferredInstallPrompt = null;
-    btnInstallApp.classList.add("hidden");
-    btnInstallSettings.classList.add("hidden");
+async function estimate(now: number) {
+  const id = epoch,
+    rev = revision;
+  const angle = parseInt(select("rotation").value);
+  const w = video.videoWidth,
+    h = video.videoHeight;
+  if (!w || !h) return;
+  busy = true;
+  manual = false;
+  lastAnalysis = now;
+  try {
+    const swap = angle % 180 !== 0;
+    if (pending.width !== (swap ? h : w) || pending.height !== (swap ? w : h)) {
+      pending.width = swap ? h : w;
+      pending.height = swap ? w : h;
+    }
+    const c = pending.getContext("2d")!;
+    c.resetTransform();
+    c.translate(pending.width / 2, pending.height / 2);
+    c.rotate((angle * Math.PI) / 180);
+    c.drawImage(video, -w / 2, -h / 2);
+    const intr = makePortraitAwareIntrinsics(pending.width, pending.height, 74);
+    const raw = await orchestrator.estimate(pending, now, intr);
+    if (id !== epoch || rev !== revision) return;
+    const estimated = solver.solve(filter.apply(raw, performance.now() / 1000), intr);
+    const confident = (joint: string) => (raw.confidences[joint] ?? 1) >= 0.35;
+    pose = estimated.valid && confident("left_shoulder") && confident("right_shoulder") ? estimated : null;
+    if (pose && (!confident("left_ear") || !confident("right_ear"))) {
+      pose.joints3d = { ...pose.joints3d };
+      delete pose.joints3d.left_ear;
+      delete pose.joints3d.right_ear;
+    }
+    [frame, pending] = [pending, frame];
+    if (ar.width !== frame.width || ar.height !== frame.height) {
+      ar.width = frame.width;
+      ar.height = frame.height;
+    }
+  } catch {
+    if (id === epoch && rev === revision)
+      fail("Couldn’t estimate a pose", "Try a different model or restart with a clearer view.");
+  } finally {
+    busy = false;
   }
 }
+function viewLabel(yaw = metrics?.facingAngleDeg ?? 0) {
+  return view === "3d" ? viewer.viewLabel(yaw) : "Overlay";
+}
+function update() {
+  metrics = pose?.valid ? computePostureMetrics(pose) : null;
+  reads.update(metrics);
 
-btnInstallApp.addEventListener("click", () => void triggerInstallPrompt());
-btnInstallSettings.addEventListener("click", () => void triggerInstallPrompt());
-
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {
-      // Service worker registration requires HTTPS or localhost
-    });
+  const cue = !metrics
+    ? "Step into view with both shoulders visible"
+    : !pose?.hipsVisible
+      ? "Step back to include your hips"
+      : "";
+  if (el("cue").textContent !== cue) el("cue").textContent = cue;
+  el("cue").hidden = !cue;
+  btn("capture").disabled = !remaining && (!metrics || captures.isRecording);
+  btn("compare").disabled = !metrics || captures.isRecording;
+}
+function tick(now: number) {
+  requestAnimationFrame(tick);
+  const delta = Math.min(now - lastTick, 180);
+  lastTick = now;
+  if (source === "idle") return;
+  if (source === "demo") {
+    if (!paused) elapsed += delta / 1000;
+    if (!pose || (!paused && now - lastRender >= 32)) {
+      pose = sample(elapsed);
+      lastRender = now;
+    }
+    if (ar.width !== 720) {
+      ar.width = 720;
+      ar.height = 1280;
+    }
+  } else {
+    const hz = Number(select("rate").value);
+    if (
+      video.readyState >= 2 &&
+      (!paused || !frame.width || frame.width === 1 || manual) &&
+      !busy &&
+      (hz < 0 ? manual : !hz || now - lastAnalysis >= 1000 / hz)
+    )
+      void estimate(now);
+  }
+  // Update the canvas and its readouts from the same frame, even at high rates.
+  if (displayed !== pose) update();
+  const mirror = source === "camera" && input("mirror").checked;
+  viewer.render(
+    pose,
+    { ...options, focus, mirror },
+    view !== "3d" ? context : null,
+    source === "demo" ? null : frame,
+    view !== "ar",
+    captures.isRecording,
+  );
+  displayed = pose;
+  const label = view === "split" ? "Split" : view === "ar" ? "" : viewLabel();
+  if (el("angle").textContent !== label) {
+    el("angle").textContent = label;
+    for (const b of all("#angles button")) b.setAttribute("aria-pressed", String(b.textContent === label));
+  }
+  if (remaining && pose?.valid && !document.hidden && !document.querySelector("dialog[open]")) {
+    remaining -= delta;
+    el("countdown").textContent = String(Math.ceil(remaining / 1000));
+    if (remaining <= 0) {
+      cancelTimer();
+      review();
+    }
+  }
+}
+for (const b of all("[data-time]"))
+  b.onclick = () => {
+    timer = Number(b.dataset.time);
+    mark("[data-time]", b);
+    btn("timer").querySelector("span")!.textContent = timer ? timer + "s" : "";
+    btn("timer").setAttribute("aria-pressed", String(Boolean(timer)));
+    dialog("timer-menu").close();
+  };
+on("capture", () => {
+  if (remaining) {
+    cancelTimer();
+    return;
+  }
+  if (!timer) {
+    review();
+    return;
+  }
+  remaining = timer * 1000;
+  el("countdown").hidden = false;
+  el("countdown").textContent = String(timer);
+  btn("capture").textContent = "Cancel";
+  btn("record").disabled = true;
+});
+function review() {
+  // Inference may have completed since the last paint. Keep the snapshot
+  // paired with the exact geometry that was copied into the visible canvas.
+  if (!displayed?.valid) return;
+  const snapshot = displayed,
+    reading = computePostureMetrics(snapshot);
+  const orientation = viewLabel(reading.facingAngleDeg);
+  const photo = buildClinicalSnapshotCanvas(activeCanvas(), reading, names[source] + " · " + orientation);
+  stampDemoNotice(photo);
+  const modal = dialog("review"),
+    image = modal.querySelector("img")!;
+  image.src = photo.toDataURL();
+  const description =
+    source === "demo"
+      ? "Demo model"
+      : view === "3d"
+        ? "3D model only"
+        : source === "camera"
+          ? "Camera image with overlay"
+          : "Video frame with overlay";
+  const auto = input("download").checked;
+  el("destination").textContent =
+    description +
+    ". " +
+    (stream ? "Camera still on. " : "Camera off. ") +
+    "Kept in this tab until reload." +
+    (auto ? " A PNG will also download." : "");
+  const origin = names[source];
+  btn("save").disabled = false;
+  on("save", async () => {
+    btn("save").disabled = true;
+    try {
+      await captures.addPhotoFromCanvas(photo, reading, auto, origin, snapshot, orientation);
+      modal.close();
+      toast("Saved to Captures in this tab");
+    } catch {
+      el("destination").textContent = "Couldn’t save this capture. Please retry.";
+      btn("save").disabled = false;
+    }
   });
+  modal.onclose = () => {
+    image.removeAttribute("src");
+    btn("save").onclick = null;
+  };
+  open("review");
 }
-
+on("record", () => {
+  if (!captures.isRecording) toast("Recording this view without sound");
+  captures.toggleRecording(activeCanvas(), metrics, input("download").checked, names[source], viewLabel());
+});
+on("compare", () => {
+  if (!displayed?.valid) return;
+  const m = computePostureMetrics(displayed);
+  const reference = sample(0, (-m.facingAngleDeg * Math.PI) / 180);
+  const refs: Sample[] = [
+    { pose: reference, metrics: computePostureMetrics(reference), name: "Sample pose" },
+  ];
+  for (const item of captures.photos)
+    if (item.metrics && item.pose)
+      refs.push({
+        name:
+          item.source +
+          " · " +
+          item.createdAt.toLocaleTimeString([], {
+            hour12: false,
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          }),
+        metrics: item.metrics,
+        pose: item.pose,
+      });
+  compare({ pose: displayed, metrics: m, name: names[source] }, refs, viewer.comparison.bind(viewer));
+});
+async function expand() {
+  if (document.fullscreenElement) {
+    await document.exitFullscreen();
+    return;
+  }
+  if (!document.body.classList.contains("expanded") && document.documentElement.requestFullscreen) {
+    try {
+      await document.documentElement.requestFullscreen();
+      return;
+    } catch {
+      /* Standalone mode below. */
+    }
+  }
+  document.body.classList.toggle("expanded");
+}
+on("full", expand);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !document.querySelector("dialog[open]"))
+    document.body.classList.remove("expanded");
+  if (
+    source === "idle" ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    document.querySelector("dialog[open]") ||
+    (event.target as Element).closest("button,input,select,a")
+  )
+    return;
+  const target = (
+    { " ": "capture", Enter: "record", d: "summary", m: "layers", f: "full", a: "analyze" } as Record<
+      string,
+      string
+    >
+  )[event.key];
+  if (target === "summary" && el("rail").contains(el("metrics"))) {
+    document.body.classList.toggle("expanded");
+    event.preventDefault();
+    return;
+  }
+  if (target && !btn(target).hidden) {
+    event.preventDefault();
+    btn(target).click();
+  }
+});
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  btn("install").hidden = false;
+  on("install", async () => {
+    await (event as BeforeInstallPromptEvent).prompt();
+  });
+});
+window.addEventListener("appinstalled", () => (btn("install").hidden = true));
+if ("serviceWorker" in navigator && import.meta.env.PROD)
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
 requestAnimationFrame(tick);

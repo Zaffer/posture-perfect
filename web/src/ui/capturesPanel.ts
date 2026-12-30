@@ -5,7 +5,7 @@
  * - Interactive annotation studio on photos OR paused video frames:
  *   Pen, Line/Plumb, Correction Arrow, 3-Click Angle Protractor (Cobb/CVA), Circle, Text Note, Undo, Clear, Save PNG
  */
-import type { PostureMetrics } from "../engine/types";
+import type { PostureMetrics, PostureSkeleton3D } from "../engine/types";
 
 export interface CapturedItem {
   id: string;
@@ -15,6 +15,9 @@ export interface CapturedItem {
   blob: Blob;
   url: string;
   thumbUrl: string;
+  source?: string;
+  metrics?: PostureMetrics | null;
+  pose?: PostureSkeleton3D;
   score: number | null;
   facing: string;
   summary: string;
@@ -34,7 +37,7 @@ interface DrawShape {
 
 export class ClinicalCapturesStudio {
   private items: CapturedItem[] = [];
-  private backdrop: HTMLElement;
+  private backdrop: HTMLDialogElement;
   private gridEl: HTMLElement;
   private emptyEl: HTMLElement;
   private countSummaryEl: HTMLElement;
@@ -81,8 +84,8 @@ export class ClinicalCapturesStudio {
     this.onCountChange = opts.onCountChange;
     this.onRecStateChange = opts.onRecStateChange;
 
-    this.backdrop = document.createElement("div");
-    this.backdrop.className = "modal-backdrop hidden";
+    this.backdrop = document.createElement("dialog");
+    this.backdrop.className = "modal-backdrop";
     this.backdrop.id = "captures-modal";
     this.backdrop.innerHTML = `
       <div class="modal-card captures-card" role="dialog" aria-modal="true" aria-label="Captures and Annotation Studio">
@@ -104,7 +107,7 @@ export class ClinicalCapturesStudio {
           <div class="cap-empty" id="cap-empty">
             <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M8 5l1.5-2h5L16 5"/></svg>
             <p>No snapshots or video recordings yet.</p>
-            <span>Use the <strong>Photo</strong> or <strong>Record</strong> buttons to capture posture sessions here.</span>
+            <span>Start a demo, video or camera session, then choose Capture or Record.</span>
           </div>
 
           <div class="cap-grid" id="cap-grid"></div>
@@ -187,6 +190,7 @@ export class ClinicalCapturesStudio {
     this.toolHintEl = this.backdrop.querySelector("#annot-hint")!;
 
     this.bindEvents();
+    this.backdrop.onclose = () => this.videoPlayer.pause();
   }
 
   get isRecording(): boolean {
@@ -197,53 +201,71 @@ export class ClinicalCapturesStudio {
     return this.items.length;
   }
 
+  get photos() {
+    return this.items.filter((item) => item.kind === "photo" && item.metrics);
+  }
   open(): void {
     this.showGalleryView();
-    this.backdrop.classList.remove("hidden");
+    this.renderGallery();
+    this.backdrop.showModal();
   }
 
   close(): void {
     this.videoPlayer.pause();
-    this.backdrop.classList.add("hidden");
+    this.backdrop.close();
   }
 
   addPhotoFromCanvas(
     reportCanvas: HTMLCanvasElement,
     metrics: PostureMetrics | null,
-    autoDownload = false
-  ): void {
-    reportCanvas.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const ts = new Date();
-      const stamp = ts.toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      const item: CapturedItem = {
-        id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        kind: "photo",
-        createdAt: ts,
-        filename: `posture-photo-${stamp}.png`,
-        blob,
-        url,
-        thumbUrl: url,
-        score: metrics?.valid ? metrics.postureScore : null,
-        facing: metrics?.valid ? metrics.facingLabel : "Snapshot",
-        summary: metrics?.valid ? metrics.primaryCue : "Capture",
-        selected: true,
-      };
-      this.items.unshift(item);
-      this.onCountChange(this.items.length);
-      this.renderGallery();
-      if (autoDownload) this.downloadBlob(blob, item.filename);
-    }, "image/png");
+    autoDownload = false,
+    source = "Snapshot",
+    pose?: PostureSkeleton3D,
+    orientation?: string,
+  ): Promise<void> {
+    return new Promise((resolve, reject) =>
+      reportCanvas.toBlob((blob) => {
+        if (!blob) {
+          reject(new Error("Could not save this image"));
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const ts = new Date();
+        const stamp = ts.toISOString().slice(0, 19).replace(/[:T]/g, "-");
+        const item: CapturedItem = {
+          id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: "photo",
+          source,
+          metrics,
+          pose,
+          createdAt: ts,
+          filename: `posture-photo-${stamp}.png`,
+          blob,
+          url,
+          thumbUrl: url,
+          score: metrics?.valid ? metrics.postureScore : null,
+          facing: orientation ?? "Snapshot",
+          summary: metrics?.valid ? metrics.primaryCue : "Capture",
+          selected: true,
+        };
+        this.items.unshift(item);
+        this.onCountChange(this.items.length);
+        this.renderGallery();
+        if (autoDownload) this.downloadBlob(blob, item.filename);
+        resolve();
+      }, "image/png"),
+    );
   }
 
   toggleRecording(
     sourceCanvas: HTMLCanvasElement,
     metrics: PostureMetrics | null,
-    autoDownload = false
+    autoDownload = false,
+    source = "Video",
+    orientation = "Video",
   ): boolean {
     if (this.isRecording) {
-      this.mediaRecorder?.stop();
+      if (this.mediaRecorder?.state === "recording") this.mediaRecorder.stop();
       return false;
     }
 
@@ -252,12 +274,7 @@ export class ClinicalCapturesStudio {
       return false;
     }
 
-    const mimeCandidates = [
-      "video/webm;codecs=vp9",
-      "video/webm;codecs=vp8",
-      "video/webm",
-      "video/mp4",
-    ];
+    const mimeCandidates = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"];
     const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
 
     try {
@@ -291,13 +308,14 @@ export class ClinicalCapturesStudio {
         const item: CapturedItem = {
           id: `video-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           kind: "video",
+          source,
           createdAt: ts,
           filename: `posture-video-${stamp}.${ext}`,
           blob,
           url,
           thumbUrl: this.recPosterUrl,
           score: m?.valid ? m.postureScore : null,
-          facing: m?.valid ? m.facingLabel : "Video",
+          facing: orientation,
           summary: m?.valid ? m.primaryCue : "Recorded session",
           durationSec,
           selected: true,
@@ -326,9 +344,6 @@ export class ClinicalCapturesStudio {
   private bindEvents(): void {
     this.backdrop.querySelector("#btn-close-cap")!.addEventListener("click", () => this.close());
     this.backdrop.querySelector("#btn-close-cap-2")!.addEventListener("click", () => this.close());
-    this.backdrop.addEventListener("click", (ev) => {
-      if (ev.target === this.backdrop) this.close();
-    });
 
     this.backdrop.querySelector("#btn-cap-back")!.addEventListener("click", () => {
       this.videoPlayer.pause();
@@ -534,7 +549,7 @@ export class ClinicalCapturesStudio {
 
   private renderGallery(): void {
     const selCount = this.items.filter((i) => i.selected).length;
-    this.countSummaryEl.textContent = `${this.items.length} item${this.items.length === 1 ? "" : "s"} · Tap any capture to inspect & annotate`;
+    this.countSummaryEl.textContent = `${this.items.length} item${this.items.length === 1 ? "" : "s"} · Kept in this tab until reload. Download to keep.`;
     this.btnDownloadSel.textContent = `Download Selected (${selCount})`;
     this.btnDownloadSel.disabled = selCount === 0;
     this.btnSelectAll.textContent =
@@ -546,26 +561,27 @@ export class ClinicalCapturesStudio {
     for (const item of this.items) {
       const card = document.createElement("div");
       card.className = `cap-thumb-card ${item.selected ? "selected" : ""}`;
-      const timeStr = item.createdAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      const kindBadge =
-        item.kind === "video"
-          ? `VIDEO · ${item.durationSec ?? 1}s`
-          : "PHOTO";
+      const timeStr = item.createdAt.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+      const kindBadge = item.kind === "video" ? `VIDEO · ${item.durationSec ?? 1}s` : "PHOTO";
       card.innerHTML = `
         <div class="cap-thumb-media">
           <img src="${item.thumbUrl}" alt="${item.filename}" />
-          <span class="cap-kind-pill ${item.kind}">${kindBadge}</span>
-          ${item.score !== null ? `<span class="cap-score-pill">${item.score}/100</span>` : ""}
+          <span class="cap-kind-pill ${item.kind}">${kindBadge} · ${item.source ?? "Capture"}</span>
+
           <label class="cap-check-wrap" title="Select for download">
-            <input type="checkbox" ${item.selected ? "checked" : ""} />
+            <input type="checkbox" aria-label="Select capture" ${item.selected ? "checked" : ""} />
           </label>
         </div>
         <div class="cap-thumb-meta">
-          <div class="cap-thumb-title">${item.facing} · ${timeStr}</div>
+          <div class="cap-thumb-title">${item.createdAt.toLocaleDateString()} · ${timeStr} · ${item.facing}</div>
           <div class="cap-thumb-actions">
             <button class="cap-mini-btn open-btn">${item.kind === "photo" ? "Annotate" : "Play / Freeze"}</button>
-            <button class="cap-mini-btn dl-btn" title="Download">↓</button>
-            <button class="cap-mini-btn del-btn" title="Delete">✕</button>
+            <button class="cap-mini-btn dl-btn" title="Download" aria-label="Download capture">↓</button>
+            <button class="cap-mini-btn del-btn" title="Delete" aria-label="Delete capture">✕</button>
           </div>
         </div>
       `;
@@ -579,7 +595,9 @@ export class ClinicalCapturesStudio {
       card.querySelector(".cap-check-wrap")!.addEventListener("click", (ev) => ev.stopPropagation());
       card.querySelector(".cap-thumb-media")!.addEventListener("click", () => this.openItemInViewer(item));
       card.querySelector(".open-btn")!.addEventListener("click", () => this.openItemInViewer(item));
-      card.querySelector(".dl-btn")!.addEventListener("click", () => this.downloadBlob(item.blob, item.filename));
+      card
+        .querySelector(".dl-btn")!
+        .addEventListener("click", () => this.downloadBlob(item.blob, item.filename));
       card.querySelector(".del-btn")!.addEventListener("click", () => {
         URL.revokeObjectURL(item.url);
         this.items = this.items.filter((x) => x.id !== item.id);

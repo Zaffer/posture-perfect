@@ -17,7 +17,7 @@ function drawCorrectionArrow(
   label: string,
   errM: number,
   w: number,
-  h: number
+  h: number,
 ): void {
   const dx = to[0] - from[0];
   const dy = to[1] - from[1];
@@ -114,7 +114,7 @@ export function drawGuides(
   opts: OverlayOptions,
   heat: Alignment,
   proj: (p: Vec3) => Vec2,
-  wireframe: boolean
+  wireframe: boolean,
 ): void {
   const { width: w, height: h } = ctx.canvas;
   const scale = Math.max(0.8, Math.min(w, h) / 540);
@@ -149,6 +149,45 @@ export function drawGuides(
     ctx.stroke();
   }
 
+  // A selected measurement remains visible in the anatomical view too.
+  if (opts.focus) {
+    const pair =
+      opts.focus === "hips"
+        ? "hip"
+        : opts.focus === "shoulders"
+          ? "shoulder"
+          : opts.focus === "head"
+            ? "ear"
+            : "";
+    if (pair && (pair !== "hip" || skel.hipsVisible)) {
+      const l = joints["left_" + pair],
+        r = joints["right_" + pair];
+      if (l && r) {
+        const a = proj(l),
+          b = proj(r);
+        ctx.setLineDash([4 * scale, 4 * scale]);
+        line([a, proj([r[0], l[1], r[2]])], ice, 1.2, true);
+        ctx.setLineDash([]);
+        line([a, b], mint, 2.4, true);
+        joint(a, mint, 4);
+        joint(b, mint, 4);
+      }
+    } else if (!pair) {
+      const section: Vec2[] =
+        opts.focus === "kyphosis"
+          ? spine.slice(6, 15)
+          : opts.focus === "lordosis"
+            ? spine.slice(0, 6)
+            : opts.focus === "cva" && joints.left_ear && joints.right_ear
+              ? [spine[18], proj(joints.left_ear.map((v, i) => (v + joints.right_ear[i]) / 2) as Vec3)]
+              : opts.focus === "pelvic"
+                ? [spine[0], spine[2]]
+                : [spine[0], spine[18]];
+      line(section, mint, 2.4, true);
+      joint(section[0], mint, 4);
+      joint(section[section.length - 1], mint, 4);
+    }
+  }
   if (opts.showPlumb) {
     const base = centers[0];
     ctx.setLineDash([6 * scale, 6 * scale]);
@@ -169,7 +208,9 @@ export function drawGuides(
 
     // A faint torso outline makes shoulder-to-pelvis shear easy to follow.
     if (!both && skel.hipsVisible) {
-      const frame = [joints.left_shoulder, joints.left_hip, joints.right_hip, joints.right_shoulder].map(proj);
+      const frame = [joints.left_shoulder, joints.left_hip, joints.right_hip, joints.right_shoulder].map(
+        proj,
+      );
       line([...frame, frame[0]], "rgba(126,232,245,.56)", 1.1);
       ctx.fillStyle = "rgba(54,207,229,.075)";
       ctx.fill();
@@ -310,12 +351,13 @@ export function drawGuides(
           if (cy < bh / 2 || cy > h - bh / 2) return false;
           if (
             used.some(
-              (b) => Math.abs(b.y - cy) < bh + margin && b.x < bx + bw + margin && bx < b.x + b.width + margin
+              (b) =>
+                Math.abs(b.y - cy) < bh + margin && b.x < bx + bw + margin && bx < b.x + b.width + margin,
             )
           )
             return false;
           return !obstacles.some(
-            ([px, py]) => px > bx - margin && px < bx + bw + margin && Math.abs(py - cy) < bh / 2 + margin
+            ([px, py]) => px > bx - margin && px < bx + bw + margin && Math.abs(py - cy) < bh / 2 + margin,
           );
         });
       if (by === undefined) continue;
@@ -330,7 +372,7 @@ export function drawGuides(
           ],
           color,
           1,
-          true
+          true,
         );
         ctx.setLineDash([]);
       }
@@ -363,7 +405,7 @@ export function drawGuides(
         ],
         ice,
         0.9,
-        true
+        true,
       );
       ctx.textAlign = sign === 1 ? "left" : "right";
       ctx.strokeStyle = dark;
@@ -415,61 +457,56 @@ export function drawGuides(
 
 export function buildClinicalSnapshotCanvas(
   sourceCanvas: HTMLCanvasElement,
-  metrics: PostureMetrics | null
+  metrics: PostureMetrics | null,
+  label = "Snapshot",
 ): HTMLCanvasElement {
-  const hasBio = Boolean(metrics?.bioSkel);
-  const footerH = hasBio ? 142 : 116;
   const out = document.createElement("canvas");
-  out.width = sourceCanvas.width;
-  out.height = sourceCanvas.height + footerH;
+  const scale = Math.max(0.75, sourceCanvas.width / 620);
+  out.width = Math.max(465, sourceCanvas.width);
+  const imageHeight = Math.round((sourceCanvas.height * out.width) / sourceCanvas.width);
+  out.height = imageHeight + Math.ceil((metrics?.bioSkel ? 258 : 209) * scale);
   const ctx = out.getContext("2d")!;
-
-  ctx.fillStyle = "#070d19";
+  ctx.fillStyle = "#14201f";
   ctx.fillRect(0, 0, out.width, out.height);
-  ctx.drawImage(sourceCanvas, 0, 0);
-
-  // Clean clinical report footer strip
-  const y0 = sourceCanvas.height;
-  ctx.fillStyle = "#0f172a";
-  ctx.fillRect(0, y0, out.width, footerH);
-  ctx.strokeStyle = "#1e293b";
-  ctx.beginPath();
-  ctx.moveTo(0, y0);
-  ctx.lineTo(out.width, y0);
-  ctx.stroke();
-
-  const scale = Math.max(Math.min(out.width / 640, 1.15), 0.78);
-  const ver = metrics?.versionTag ? ` · ${metrics.versionTag}` : "";
-  ctx.fillStyle = "#f8fafc";
-  ctx.font = `700 ${Math.round(16 * scale)}px Inter, system-ui, sans-serif`;
-  ctx.fillText(
-    metrics && metrics.valid
-      ? `POSTURE PERFECT${ver} · Score ${metrics.postureScore}/100 (${metrics.facingLabel})`
-      : `POSTURE PERFECT${ver} · Snapshot`,
-    16,
-    y0 + 28
-  );
-  if (metrics && metrics.valid) {
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = `500 ${Math.round(13 * scale)}px Inter, system-ui, sans-serif`;
-    ctx.fillText(
-      `CVA ${metrics.cvaDeg.toFixed(1)}°  ·  SVA ${metrics.svaCm >= 0 ? "+" : ""}${metrics.svaCm.toFixed(1)}cm  ·  Kyph ${metrics.thoracicKyphosisDeg.toFixed(0)}°  ·  Lord ${metrics.lumbarLordosisDeg.toFixed(0)}°  ·  Pelv ${metrics.pelvicTiltDeg.toFixed(1)}°`,
-      16,
-      y0 + 54
+  ctx.drawImage(sourceCanvas, 0, 0, out.width, imageHeight);
+  ctx.translate(0, imageHeight);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = "#edfdf7";
+  ctx.font = "600 21px Inter, sans-serif";
+  ctx.fillText("Posture Perfect    /    " + label, 20, 34, 580);
+  if (!metrics?.valid) return out;
+  const m = metrics;
+  const tilt = (n: number | null) =>
+    n === null ? "—" : Math.abs(n) < 0.05 ? "Level" : Math.abs(n).toFixed(1) + "° " + (n > 0 ? "L↑" : "R↑");
+  const pitch = (n: number) => n.toFixed(1) + "°";
+  const data = [
+    ["Shoulder tilt", tilt(m.shoulderObliquityDeg)],
+    ["Hip tilt", tilt(m.hipObliquityDeg)],
+    ["Head tilt", tilt(m.headTiltDeg)],
+    ["Trunk offset", m.svaCm.toFixed(1) + " cm"],
+    ["Neck angle", pitch(m.cvaDeg)],
+    ["Pelvic pitch", pitch(m.pelvicTiltDeg)],
+    ["Upper back curve", pitch(m.thoracicKyphosisDeg)],
+    ["Lower back curve", pitch(m.lumbarLordosisDeg)],
+  ];
+  const bio = m.bioSkel;
+  if (bio)
+    data.push(
+      ["Lumbar extension", pitch(bio.lumbarExtDeg)],
+      ["Thorax extension", pitch(bio.thoraxExtDeg)],
+      ["Left scapula elevation", pitch(bio.scapulaElevLDeg)],
+      ["Right scapula elevation", pitch(bio.scapulaElevRDeg)],
     );
-    if (metrics.bioSkel) {
-      const b = metrics.bioSkel;
-      ctx.fillStyle = "#5eead4";
-      ctx.font = `500 ${Math.round(12.5 * scale)}px Inter, system-ui, sans-serif`;
-      ctx.fillText(
-        `OpenSim BioSKEL: Lumb Ext ${b.lumbarExtDeg.toFixed(1)}° / Bend ${b.lumbarBendDeg.toFixed(1)}°  ·  Thor Ext ${b.thoraxExtDeg.toFixed(1)}°  ·  Scap Elev L/R ${b.scapulaElevLDeg.toFixed(0)}°/${b.scapulaElevRDeg.toFixed(0)}°`,
-        16,
-        y0 + 80
-      );
-    }
-    ctx.fillStyle = "#38bdf8";
-    ctx.font = `500 ${Math.round(13 * scale)}px Inter, system-ui, sans-serif`;
-    ctx.fillText(metrics.primaryCue, 16, y0 + (hasBio ? 110 : 84));
-  }
+  data.forEach(([name, value], i) => {
+    const x = (i % 2) * 298 + 20,
+      y = 69 + Math.floor(i / 2) * 27;
+    ctx.font = "500 17px Inter, sans-serif";
+    ctx.fillStyle = "#c6d5d1";
+    ctx.textAlign = "left";
+    ctx.fillText(name, x, y, 185);
+    ctx.fillStyle = "#94ebce";
+    ctx.textAlign = "right";
+    ctx.fillText(value, x + 278, y, 90);
+  });
   return out;
 }

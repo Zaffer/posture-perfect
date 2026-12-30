@@ -2,450 +2,338 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
-    <meta name="theme-color" content="#070d19" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f5f0" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Posture Perfect" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Posture Perfect — Real-Time 3D Pose &amp; Spine Visualization Demo</title>
+    <title>Posture Perfect — 3D posture studio</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1426'/%3E%3Cpath d='M32 10c4 8-6 14 0 22s-4 14 0 22' stroke='%2314b8a6' stroke-width='6' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='10' r='4' fill='%2338bdf8'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%23a855f7'/%3E%3Ccircle cx='32' cy='54' r='4' fill='%2338bdf8'/%3E%3C/svg%3E" />
+    <link rel="icon" href="./mark.svg" />
   </head>
   <body>
-    <div id="app" class="options-open">
-      <div class="workspace">
-        <!-- Main Visual Stage: full-bleed on portrait, full-height left/center on landscape desktop -->
-        <main class="stage mode-ar" id="stage">
-          <!-- Camera Shutter Flash Feedback -->
-          <div class="shutter-flash" id="shutter-flash"></div>
-
-          <!-- Static Top Overlay: Left live status + Right 2-row static quick actions -->
-          <header class="top-bar">
-            <div class="brand-cluster">
-              <div class="brand-top-row">
-                <div class="score-pill" id="score-pill" aria-live="polite">
-                  <span class="score-dot" id="score-dot"></span>
-                  <span class="score-num" id="score-val">--</span>
-                  <span class="score-unit">SCORE</span>
-                </div>
-                <div class="rec-live-pill hidden" id="rec-live-pill">
-                  <span class="rec-pulse"></span>
-                  <span id="rec-live-time">00:00</span>
-                </div>
-              </div>
-              <div class="view-pill" id="facing-pill">Ready</div>
-            </div>
-
-            <!-- Static Top-Right Quick Access Stack (never moves or duplicates) -->
-            <div class="top-right-stack">
-              <!-- Row 1: Camera, Orientation-Aware Options Panel Toggle, Fullscreen, Settings -->
-              <div class="top-actions">
-                <button class="icon-btn" id="btn-flip-cam" title="Switch Front / Rear Camera" aria-label="Switch Camera">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/></svg>
-                </button>
-                <button class="icon-btn" id="btn-rotate" title="Rotate Camera 90°" aria-label="Rotate Camera">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-                </button>
-                <!-- Orientation-Aware Options Panel Toggle: Bottom Panel icon on Portrait, Side Panel icon on Wide Landscape -->
-                <button class="icon-btn active" id="btn-panel-toggle" title="Toggle Options Panel (M)" aria-label="Toggle Options Panel">
-                  <svg class="panel-icon portrait-only when-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 15h18"/><path d="m9 9 3 3 3-3"/></svg>
-                  <svg class="panel-icon portrait-only when-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 16h18"/><path d="m9 11 3-3 3 3"/></svg>
-                  <svg class="panel-icon landscape-only when-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18"/><path d="m9 9 3 3-3 3"/></svg>
-                  <svg class="panel-icon landscape-only when-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M16 3v18"/><path d="m11 9-3 3 3 3"/></svg>
-                </button>
-                <button class="icon-btn" id="btn-fullscreen" title="Toggle Browser Fullscreen (F)" aria-label="Toggle Browser Fullscreen">
-                  <svg id="icon-fs-enter" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-                  <svg id="icon-fs-exit" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
-                </button>
-                <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                </button>
-              </div>
-
-              <!-- Row 2: Static Quick-Access Capture Bar (Photo [Space], Record [Enter], Captures Gallery) -->
-              <div class="capture-quick-row">
-                <button class="quick-cap-btn quick-photo" id="btn-snapshot" title="Take Snapshot (Space)" aria-label="Take Snapshot">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
-                  <span>Photo</span>
-                </button>
-                <button class="quick-cap-btn quick-record" id="btn-record" title="Start / Stop Recording (Enter)" aria-label="Record Video">
-                  <svg class="rec-dot-svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="12" cy="12" r="6.5"/></svg>
-                  <span id="btn-record-label">Rec</span>
-                </button>
-                <button class="quick-cap-btn quick-gallery" id="btn-captures" title="Open Captures Gallery & Annotation Studio" aria-label="Open Captures">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-                  <span class="cap-badge" id="cap-badge">0</span>
-                </button>
-              </div>
-            </div>
-          </header>
-
-          <!-- AR Video + 2D/3D Projected Anatomical Overlay -->
-          <section class="pane pane-ar" id="pane-ar">
-            <video id="video" playsinline muted autoplay></video>
-            <canvas id="ar-canvas" title="Double-tap to toggle Options Panel"></canvas>
-            <div class="framing-guide" id="framing-guide">
-              <div class="framing-badge" id="framing-text">Stand 1.8–2.5 m back so head &amp; hips are visible</div>
-            </div>
-          </section>
-
-          <!-- Interactive Three.js 3D Anatomical Spine Viewer -->
-          <section class="pane pane-3d" id="pane-3d">
-            <div id="three-container"></div>
-            <div class="orbit-chips">
-              <button class="chip" data-cam="front">Front</button>
-              <button class="chip" data-cam="side">Side</button>
-              <button class="chip" data-cam="back">Back</button>
-              <button class="chip" data-cam="top">Top</button>
-              <button class="chip" data-cam="full">Full body</button>
-            </div>
-          </section>
-        </main>
-
-        <!-- Clinical Dock:
-             - Portrait: Floating translucent bottom stack with cleanly separated Diagnosis Drawer + Guidance Chip + Options Drawer
-             - Landscape Desktop: Full-height Right Side Rail when Options Panel is open; collapses to floating Guidance Chip + optional Diagnosis Drawer when closed -->
-        <aside class="clinical-dock" id="clinical-dock">
-          <div class="dock-inner">
-            <div class="rail-header">
-              <div>
-                <div class="rail-title">Posture Perfect</div>
-                <div class="rail-sub">Tap any metric to explore it</div>
-              </div>
-              <span class="badge-mono" id="rail-hw">--</span>
-            </div>
-
-            <div class="overlay-row">
-              <div class="overlay-switch" role="group" aria-label="Overlay style">
-                <button data-style="skeleton" aria-pressed="true">
-                  <svg viewBox="0 0 24 24"><path d="M6.5 13.5 13.5 6.5a3 3 0 1 1 5-3 3 3 0 1 1-1 6l-8 8a3 3 0 1 1-6 1 3 3 0 1 1 3-5Z"/></svg>
-                  Skeleton
-                </button>
-                <button data-style="wireframe" aria-pressed="false">
-                  <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M3 10h18m-9-2v7m-5 6 5-6 5 6"/></svg>
-                  Wireframe
-                </button>
-                <button data-style="both" aria-pressed="false" title="Show wireframe guides over the skeleton">
-                  <svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
-                  Both
-                </button>
-              </div>
-              <button class="pill-toggle" id="btn-heat" aria-pressed="false" title="Compare the spine to the target and check head, shoulder and hip tilt">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
-                <span>Heat</span>
-              </button>
-            </div>
-            <div id="guide-controls" hidden>
-              <button id="btn-rotation" aria-pressed="true" title="Each gold stem points toward the back. Twist compares shoulder and hip rotation.">
-                <svg width="24" height="18" viewBox="0 0 24 18" fill="none" stroke-width="2" stroke-linecap="round"><path stroke="#88defe" d="M2 5h20"/><path stroke="#ffd587" d="M12 5l-5 9"/><circle cx="7" cy="14" r="2" fill="#ffd587"/></svg>
-                Rotation
-              </button>
-              <button id="btn-levels" aria-pressed="true" title="Compare the head, shoulders and hips to horizontal">
-                <svg width="22" height="18" viewBox="0 0 22 18" stroke="currentColor" stroke-width="1.7"><path d="M1 9h20" stroke-dasharray="3 2"/><path d="M2 14 20 4"/></svg>
-                Tilt angles
-              </button>
-              <span id="rear-key">Gold points back</span>
-            </div>
-            <div id="heat-legend" hidden><span><i></i>Near target</span><span><i></i>Moderate</span><span><i></i>High offset</span></div>
-            <!-- Live Guidance Chip: Always shows FULL helpful text + 1 button to expand/collapse ALL Diagnosis boxes independently of Options -->
-            <div class="cue-banner" id="cue-banner">
-              <span class="cue-indicator" id="cue-indicator"></span>
-              <span class="cue-text" id="cue-text">Start camera or 3D demo to analyze posture</span>
-              <button class="diag-toggle-btn" id="btn-toggle-diag" title="Show / Hide Metrics (D)" aria-label="Toggle Metrics">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                <span>Metrics</span>
-              </button>
-            </div>
-
-            <!-- Diagnosis Section (ALL 8 cards visible at once when expanded — separated from Options) -->
-            <div class="diag-drawer" id="diag-drawer">
-              <div class="metrics-grid" id="metrics-grid">
-                <button class="m-cell m-diag" id="cell-cva" data-diag="cva" title="Tap to explore CVA">
-                  <span class="m-head"><span class="m-lbl">CVA Neck</span><span class="m-info">ⓘ</span></span>
-                  <span class="m-val" id="val-cva">--</span>
-                  <span class="m-ref">&gt;50°</span>
-                </button>
-                <button class="m-cell m-diag" id="cell-sva" data-diag="sva" title="Tap to explore SVA">
-                  <span class="m-head"><span class="m-lbl">SVA Plumb</span><span class="m-info">ⓘ</span></span>
-                  <span class="m-val" id="val-sva">--</span>
-                  <span class="m-ref">&lt;4 cm</span>
-                </button>
-                <button class="m-cell m-diag" id="cell-kyph" data-diag="kyphosis" title="Tap to explore Kyphosis">
-                  <span class="m-head"><span class="m-lbl">Kyphosis</span><span class="m-info">ⓘ</span></span>
-                  <span class="m-val" id="val-kyph">--</span>
-                  <span class="m-ref">20–40°</span>
-                </button>
-                <button class="m-cell m-diag" id="cell-sh" data-diag="shoulders" title="Tap to explore Shoulder Tilt">
-                  <span class="m-head"><span class="m-lbl">Shoulders</span><span class="m-info">ⓘ</span></span>
-                  <span class="m-val" id="val-sh">--</span>
-                  <span class="m-ref">±2°</span>
-                </button>
-                <button class="m-cell m-diag" id="cell-lord" data-diag="lordosis" title="Tap to explore Lumbar Lordosis">
-                  <span class="m-head"><span class="m-lbl">Lordosis</span><span class="m-info">ⓘ</span></span>
-                  <span class="m-val" id="val-lord">--</span>
-                  <span class="m-ref">40–60°</span>
-                </button>
-                <button class="m-cell m-diag" id="cell-pelv" data-diag="pelvic" title="Tap to explore Pelvic Tilt">
-                  <span class="m-head"><span class="m-lbl">Pelvic Tilt</span><span class="m-info">ⓘ</span></span>
-                  <span class="m-val" id="val-pelv">--</span>
-                  <span class="m-ref">5–12°</span>
-                </button>
-                <button class="m-cell m-diag" id="cell-head" data-diag="head" title="Tap to explore Lateral Head Tilt">
-                  <span class="m-head"><span class="m-lbl">Head Tilt</span><span class="m-info">ⓘ</span></span>
-                  <span class="m-val" id="val-head">--</span>
-                  <span class="m-ref">±3°</span>
-                </button>
-                <button class="m-cell m-diag" id="cell-hips" data-diag="hips" title="Tap to explore Hip Levelness">
-                  <span class="m-head"><span class="m-lbl">Hip Level</span><span class="m-info">ⓘ</span></span>
-                  <span class="m-val" id="val-hips">--</span>
-                  <span class="m-ref">±2°</span>
-                </button>
-              </div>
-
-              <!-- Dedicated Separate Model & GPU Telemetry Cards -->
-              <div class="sys-cards-row">
-                <div class="m-cell m-sys">
-                  <span class="m-head"><span class="m-lbl">Model</span></span>
-                  <span class="m-val m-sys-val" id="val-model">--</span>
-                  <span class="m-ref" id="val-fps">--</span>
-                </div>
-                <div class="m-cell m-sys">
-                  <span class="m-head"><span class="m-lbl">GPU</span></span>
-                  <span class="m-val m-sys-val" id="val-gpu-type">--</span>
-                  <span class="m-ref m-sys-sub" id="val-gpu-adapter">Detecting...</span>
-                </div>
-              </div>
-
-              <!-- BioAMASS OpenSim 46-DOF Biomechanics Strip (visible when v5.0 / v5.1 active) -->
-              <div class="bioskel-strip hidden" id="bioskel-strip">
-                <div class="bs-title">OpenSim BioSKEL-46DOF (BioAMASS Tuned)</div>
-                <div class="bs-grid">
-                  <div class="bs-item"><span>Lumbar E/B</span><strong id="bs-lumbar">--</strong></div>
-                  <div class="bs-item"><span>Thorax E/B</span><strong id="bs-thorax">--</strong></div>
-                  <div class="bs-item"><span>Cervical E/T</span><strong id="bs-head">--</strong></div>
-                  <div class="bs-item"><span>Scapula L/R</span><strong id="bs-scap">--</strong></div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Options Section (View modes, Analysis overlays & Layers — toggled independently by static Panel icon) -->
-            <div class="options-drawer" id="options-drawer">
-              <nav class="control-row">
-                <div class="seg-control" role="tablist">
-                  <button class="seg-btn active" data-mode="ar" role="tab">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
-                    <span>AR</span>
-                  </button>
-                  <button class="seg-btn" data-mode="3d" role="tab">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-8 4.5v9L12 21l8-4.5v-9L12 3z"/><path d="M12 12 4 7.5"/><path d="M12 12v9"/><path d="m12 12 8-4.5"/></svg>
-                    <span>3D</span>
-                  </button>
-                  <button class="seg-btn" data-mode="split" role="tab">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
-                    <span>Split</span>
-                  </button>
-                </div>
-                <div class="analysis-pills">
-                  <button class="pill-action hidden" id="btn-analyze-now" title="Analyze the current frame (A)">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                    <span>Analyze</span>
-                  </button>
-                  <button class="pill-toggle" id="btn-ghost" aria-pressed="false" title="Show the reference shape and the offset from it">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
-                    <span>Target</span>
-                  </button>
-                </div>
-              </nav>
-
-              <!-- Anatomical Layers (part of Options) -->
-              <div class="rail-layers">
-                <div class="rail-section-lbl">Anatomical Layers</div>
-                <div class="layer-chips">
-                  <button class="layer-chip active" data-layer="ribs">Rib Cage</button>
-                  <button class="layer-chip active" data-layer="scap">Scapulae</button>
-                  <button class="layer-chip" data-layer="plumb">Plumb Line</button>
-                  <button class="layer-chip" data-layer="labels">C1–S1 Labels</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </aside>
-      </div>
-
-      <!-- Onboarding / Start Overlay -->
-      <div class="start-overlay" id="start-overlay">
-        <canvas id="atlas-preview" aria-label="Anatomical reference model showing the cervical spine, scapula and lumbar spine"></canvas>
-        <div class="start-card">
-          <p id="atlas-error" hidden>Skeleton unavailable. Using wireframe.</p>
-          <div class="start-badge">
-            <span class="hw-dot"></span>
-            <span id="hw-capability">Checking WebGPU / WASM...</span>
-          </div>
-          <h1>Posture Perfect</h1>
-          <p class="start-sub">
-            See how your spine and shoulders move in 3D. The overlay fits a reference skeleton to your pose and height. Bone positions are estimates.
-          </p>
-          <div class="start-form">
-            <label class="field">
-              <span>Your Height</span>
-              <div class="height-row">
-                <input id="input-height" type="number" min="120" max="220" step="1" value="175" />
-                <span>cm</span>
-              </div>
-            </label>
-            <label class="field">
-              <span>Pose engine</span>
-              <select id="select-model">
-                <option value="v1_0_mp_lite" selected>v1.0 · MediaPipe 3D Lite (5 MB · Fastest Start)</option>
-                <option value="v1_0_mp_full">v1.0 · MediaPipe 3D Full (9 MB · Balanced)</option>
-                <option value="v1_0_mp_heavy">v1.0 · MediaPipe 3D Heavy (30 MB · Higher Depth)</option>
-                <option value="v2_0_spinepose">v2.0 · DFKI SpinePose-L 2.1 (60 MB · 9 Explicit Vertebrae)</option>
-                <option value="v3_0_nlf">v3.0 · NLF-L (226 MB · 117 Optical-Mocap Markers)</option>
-                <option value="v3_1_fusion_classic">v3.1 · FusionNLF Classic (281 MB · NLF-L + SpinePose 2D)</option>
-                <option value="v4_0_fusion_va">v4.0 · FusionNLF View-Aware (281 MB · 3D Sagittal + 2D Coronal)</option>
-                <option value="v5_0_bioskel">v5.0 · NLF-L + BioSKEL-46DOF (228 MB · OpenSim Biomechanics)</option>
-                <option value="v5_1_fusion_bioskel">v5.1 · FusionNLF-VA + BioSKEL-46DOF (283 MB · Full Stack)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Analysis frequency</span>
-              <select id="select-cadence">
-                <option value="0" selected>Max Speed (Full GPU rate)</option>
-                <option value="10">10 Hz (Balanced)</option>
-                <option value="5">5 Hz (Smooth)</option>
-                <option value="2">2 Hz (Battery Saver / Mobile)</option>
-                <option value="1">1 Hz (Standing Still)</option>
-                <option value="-1">Manual Capture (Tap Analyze / A)</option>
-              </select>
-            </label>
-          </div>
-          <p class="model-status-note" id="start-model-status">
-            Models download automatically on first use and stay cached offline on your device.
-          </p>
-          <button class="primary-btn" id="btn-start-camera">Start Live Posture Camera</button>
-          <div class="secondary-row">
-            <button class="ghost-btn" id="btn-demo-mode">Interactive 3D Demo</button>
-            <label class="ghost-btn file-btn">
-              Load Video Clip
-              <input id="input-video-file" type="file" accept="video/*" hidden />
-            </label>
-          </div>
-          <button class="install-btn hidden" id="btn-install-app">Install App on This Device</button>
-          <p class="ios-hint hidden" id="ios-install-hint">
-            Install on iPhone: tap <strong>Share</strong> → <strong>Add to Home Screen</strong> for fullscreen app mode.
-          </p>
-          <p class="privacy-note">Video stays on your device. <a href="./models/anatomy.txt" target="_blank" rel="noopener">BodyParts3D credits</a></p>
+    <header>
+      <a class="brand" href="#" id="home"><img src="./mark.svg" alt="" />Posture Perfect</a>
+      <span class="research">Research demo</span>
+      <div class="spacer"></div>
+      <span id="offline" data-icon="off" title="Camera off">Camera off</span>
+      <button id="switch" hidden data-icon="back">Sources</button>
+      <button id="stop" class="danger" data-icon="stop" hidden>Stop camera</button>
+      <button id="library" data-icon="gallery" aria-label="Captures">
+        <span>Captures</span><b id="count" hidden></b>
+      </button>
+      <button
+        id="settings"
+        class="square"
+        aria-label="Settings"
+        title="Settings"
+        data-icon="settings"
+      ></button>
+    </header>
+    <main id="entry">
+      <section id="atlas" class="surface" aria-label="Anatomical preview">
+        <div class="eyebrow" data-icon="box">Anatomy preview</div>
+        <div class="ruler"></div>
+        <canvas id="atlas-preview" aria-label="Anatomical reference skeleton"></canvas>
+        <span id="atlas-error" hidden>3D unavailable. Wireframe is available in the studio.</span>
+        <div class="segments" aria-label="Preview angle" role="group">
+          <button data-preview="back" aria-pressed="true">Back</button>
+          <button data-preview="side" aria-pressed="false">Side</button>
+          <button data-preview="front" aria-pressed="false">Front</button>
         </div>
-      </div>
-
-      <!-- Loading Spinner Overlay -->
-      <div class="loading-overlay hidden" id="loading-overlay">
-        <div class="spinner"></div>
-        <div id="loading-text">Initializing WebGPU / WASM Pose Engine...</div>
-        <div class="loading-progress hidden" id="loading-progress">
-          <div class="loading-bar-fill" id="loading-bar-fill"></div>
+      </section>
+      <section class="intro">
+        <div class="eyebrow"><i></i>Posture studio</div>
+        <h1>
+          See your posture<br />
+          in <em>3D.</em>
+        </h1>
+        <p>Explore how your head, spine and hips line up with an interactive skeleton fitted to your pose.</p>
+        <div class="choices">
+          <button class="primary" data-source="camera" data-icon="camera">
+            Use camera<span data-icon="right"></span>
+          </button>
+          <button data-source="demo" data-icon="box">Try demo</button>
+          <button data-source="video" data-icon="upload">Open video</button>
         </div>
-      </div>
-
-      <!-- Clean Settings Sheet / Modal -->
-      <div class="sheet-backdrop hidden" id="settings-sheet">
-        <div class="sheet-panel">
-          <div class="sheet-head">
-            <h2>Settings</h2>
-            <button class="icon-btn" id="btn-close-settings" aria-label="Close settings">✕</button>
-          </div>
-          <div class="sheet-body">
-            <div class="setting-row">
-              <span>Hardware Acceleration</span>
-              <span class="badge-mono" id="settings-hw">--</span>
-            </div>
-            <label class="setting-row">
-              <span>Height (cm)</span>
-              <input id="settings-height" type="number" min="120" max="220" value="175" />
-            </label>
-            <label class="setting-row">
-              <span>Pose engine</span>
-              <select id="settings-model">
-                <option value="v1_0_mp_lite" selected>v1.0 · MediaPipe Lite (5 MB)</option>
-                <option value="v1_0_mp_full">v1.0 · MediaPipe Full (9 MB)</option>
-                <option value="v1_0_mp_heavy">v1.0 · MediaPipe Heavy (30 MB)</option>
-                <option value="v2_0_spinepose">v2.0 · DFKI SpinePose-L 2.1 (60 MB)</option>
-                <option value="v3_0_nlf">v3.0 · NLF-L (226 MB)</option>
-                <option value="v3_1_fusion_classic">v3.1 · FusionNLF Classic (281 MB)</option>
-                <option value="v4_0_fusion_va">v4.0 · FusionNLF View-Aware (281 MB)</option>
-                <option value="v5_0_bioskel">v5.0 · NLF-L + BioSKEL-46DOF (228 MB)</option>
-                <option value="v5_1_fusion_bioskel">v5.1 · FusionNLF-VA + BioSKEL-46DOF (283 MB)</option>
-              </select>
-            </label>
-            <label class="setting-row">
-              <span>Analysis frequency</span>
-              <select id="settings-cadence">
-                <option value="0">Max Speed</option>
-                <option value="10">10 Hz</option>
-                <option value="5">5 Hz</option>
-                <option value="2">2 Hz</option>
-                <option value="1">1 Hz</option>
-                <option value="-1">Manual Capture</option>
-              </select>
-            </label>
-            <label class="setting-row">
-              <span>Compute Backend</span>
-              <select id="settings-ort-backend">
-                <option value="auto" selected>Auto (WebGPU → WASM)</option>
-                <option value="webgpu">WebGPU Only</option>
-                <option value="wasm">CPU (WASM SIMD)</option>
-              </select>
-            </label>
-            <label class="setting-row">
-              <span>Fill Portrait Screen</span>
-              <input id="chk-portrait-fill" type="checkbox" checked />
-            </label>
-            <label class="setting-row">
-              <span>Mirror Video</span>
-              <input id="chk-mirror" type="checkbox" checked />
-            </label>
-            <label class="setting-row">
-              <span>Auto-save Captures to Downloads</span>
-              <input id="chk-auto-dl" type="checkbox" />
-            </label>
-            <label class="setting-row">
-              <span>Show Thoracic Rib Cage</span>
-              <input id="chk-ribs" type="checkbox" checked />
-            </label>
-            <label class="setting-row">
-              <span>Show Scapulae (Shoulder Blades)</span>
-              <input id="chk-scap" type="checkbox" checked />
-            </label>
-            <label class="setting-row">
-              <span>Show Plumb Line</span>
-              <input id="chk-plumb" type="checkbox" />
-            </label>
-            <label class="setting-row">
-              <span>Show Vertebra Labels (C1–S1)</span>
-              <input id="chk-labels" type="checkbox" />
-            </label>
-            <div class="model-pack-box">
-              <div class="model-pack-head">
-                <span>Offline Model Cache</span>
-                <span class="badge-mono" id="opfs-status">Checking...</span>
-              </div>
-              <button class="ghost-btn" id="btn-clear-models" type="button">Clear Cached Models</button>
-            </div>
-            <div class="sheet-footer">
-              <button class="install-btn hidden" id="btn-install-settings">Install App on This Device</button>
-              <button class="ghost-btn" id="btn-switch-source">Return to Start / Load Clip</button>
-            </div>
+        <div class="private" data-icon="lock">
+          <div>
+            <strong>Private by design</strong>
+            <p>Video is processed on this device. Your camera stays off until you choose to use it.</p>
           </div>
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
+    <footer>
+      <span>Research demo · Estimates only. No medical advice.</span>
+      <nav class="legal-links"></nav>
+    </footer>
+    <input id="file" type="file" accept="video/*" hidden />
+    <video id="video" muted playsinline hidden></video>
 
+    <main id="studio" hidden>
+      <section id="desk">
+        <div id="toolbar">
+          <div class="segments" role="group" aria-label="Overlay">
+            <button data-style="skeleton" data-icon="skeleton" aria-pressed="true">Skeleton</button>
+            <button data-style="wireframe" data-icon="wire" aria-pressed="false">Wireframe</button>
+            <button data-style="both" data-icon="layers" aria-pressed="false">Both</button>
+          </div>
+          <button
+            id="heat"
+            aria-pressed="false"
+            data-icon="heat"
+            aria-label="Heat colors"
+            title="Heat colors"
+          >
+            <span>Heat</span>
+          </button>
+          <button id="layers" data-icon="adjust" aria-label="Layers" title="Layers">
+            <span>Layers</span>
+          </button>
+        </div>
+        <div class="surface" id="viewer">
+          <div id="status">
+            <span id="source"></span><span id="angle"></span><b id="record-time" hidden></b>
+          </div>
+          <div id="stage" data-mode="3d">
+            <canvas id="ar" aria-label="Pose overlay"></canvas>
+            <div id="orbit" aria-label="3D skeleton. Drag to rotate."></div>
+          </div>
+          <div id="view-tools">
+            <button id="view" data-icon="box" title="Change view">View</button>
+            <button
+              id="full"
+              class="square"
+              data-icon="expand"
+              title="Full screen"
+              aria-label="Full screen"
+            ></button>
+          </div>
+          <div id="zoom">
+            <button class="square" id="closer" data-icon="plus" aria-label="Zoom in" title="Zoom in"></button>
+            <button
+              class="square"
+              id="farther"
+              data-icon="minus"
+              aria-label="Zoom out"
+              title="Zoom out"
+            ></button>
+            <button
+              class="square"
+              data-cam="full"
+              data-icon="fit"
+              aria-label="Fit full body"
+              title="Fit full body"
+            ></button>
+          </div>
+          <div id="angles" class="segments" aria-label="3D orientation" role="group">
+            <button data-cam="front">Front</button><button data-cam="side">Side</button
+            ><button data-cam="back">Back</button><button data-cam="top">Top</button>
+          </div>
+          <div id="cue" role="status" hidden></div>
+          <div id="countdown" hidden></div>
+          <div id="legend" hidden></div>
+        </div>
+        <div id="actions">
+          <button id="pause" class="square" title="Pause" aria-label="Pause" data-icon="pause"></button>
+          <button id="timer" title="Capture timer" aria-label="Capture timer" data-icon="timer">
+            <span></span>
+          </button>
+          <button id="capture" class="primary" data-icon="camera">Capture</button>
+          <button id="record" data-icon="record" aria-label="Record" title="Record video">
+            <span>Record</span>
+          </button>
+          <button id="compare" data-icon="compare" aria-label="Compare" title="Compare">
+            <span>Compare</span>
+          </button>
+          <button id="analyze" hidden>Analyze</button>
+        </div>
+      </section>
+      <button id="summary" aria-label="All 8 measurements">
+        <span></span><strong></strong><i data-icon="up">All 8</i>
+      </button>
+      <div id="rail"></div>
+    </main>
+    <aside id="metrics">
+      <div class="sheet-head">
+        <h2>Measurements</h2>
+        <button class="square" data-close aria-label="Close measurements" data-icon="close"></button>
+      </div>
+      <div id="focus">
+        <div id="reading"></div>
+        <div id="value"></div>
+        <svg id="level" viewBox="0 0 120 72" fill="none" aria-hidden="true"></svg>
+        <p id="definition"></p>
+        <button data-icon="info" id="explore">Explore angle</button>
+      </div>
+      <div id="rows"></div>
+      <p id="bio" hidden class="note"></p>
+      <p class="note">Estimates only. Camera tilt can change the readings.</p>
+    </aside>
+    <dialog id="mobile-metrics"></dialog>
+    <dialog id="consent">
+      <div class="sheet-head">
+        <h2>Before you start</h2>
+        <button class="square" data-close data-icon="close" aria-label="Cancel"></button>
+      </div>
+      <p>
+        Posture Perfect is a non-commercial research demo. Estimates can be wrong. It provides no medical
+        advice, diagnosis or recommendations. Do not rely on it for clinical, professional or commercial use.
+        Use it at your own risk, without warranty.
+      </p>
+      <p>
+        Video stays on this device. Captures are visible to anyone using this tab until you delete them or
+        reload. Downloads stay on your device.
+      </p>
+      <label class="agree"
+        ><input type="checkbox" id="agree" /><span
+          >I am 18 or older and of legal age where I live. I am neither in nor a resident of the EEA, UK,
+          Switzerland or Québec. I have read and agree to the
+          <a
+            href="https://github.com/Zaffer/posture-perfect/blob/main/legal/TERMS.md"
+            target="_blank"
+            rel="noopener"
+            >Terms of Use</a
+          >
+          and
+          <a
+            href="https://github.com/Zaffer/posture-perfect/blob/main/legal/PRIVACY.md"
+            target="_blank"
+            rel="noopener"
+            >Privacy Notice</a
+          >.</span
+        ></label
+      >
+      <button class="primary wide" id="continue" disabled>Continue</button>
+    </dialog>
+    <dialog id="preferences">
+      <div class="sheet-head">
+        <h2>Settings</h2>
+        <button class="square" data-close data-icon="close" aria-label="Close settings"></button>
+      </div>
+      <h3>Camera &amp; scale</h3>
+      <label>Height (cm)<input id="height" type="number" min="120" max="220" value="175" /></label>
+      <label
+        >Camera<select id="facing">
+          <option value="user">Front</option>
+          <option value="environment">Rear</option>
+        </select></label
+      >
+      <label>Mirror camera image<input id="mirror" type="checkbox" checked /></label>
+      <label
+        >Rotate image<select id="rotation">
+          <option>0°</option>
+          <option>90°</option>
+          <option>180°</option>
+          <option>270°</option>
+        </select></label
+      >
+      <h3>Processing</h3>
+      <label>Pose model<select id="engine"></select></label>
+      <p id="device" class="note"></p>
+      <label
+        >Analysis rate<select id="rate">
+          <option value="0">Maximum</option>
+          <option value="10">10 Hz</option>
+          <option value="5">5 Hz</option>
+          <option value="2">2 Hz</option>
+          <option value="1">1 Hz</option>
+          <option value="-1">Manual</option>
+        </select></label
+      >
+      <label
+        >ONNX backend<select id="backend">
+          <option value="auto">Automatic</option>
+          <option value="webgpu">WebGPU</option>
+          <option value="wasm">WASM</option>
+        </select></label
+      >
+      <h3>Storage &amp; privacy</h3>
+      <label>Download saved captures automatically<input type="checkbox" id="download" /></label>
+      <button id="clear">Clear model files</button><button id="withdraw">Withdraw consent</button>
+      <p class="note">
+        Withdrawing ends analysis and asks for agreement next time. Captures remain in this tab until deleted
+        or reloaded.
+      </p>
+      <nav class="legal-links"></nav>
+      <button id="install" hidden>Install app</button>
+    </dialog>
+    <dialog id="view-menu">
+      <div class="sheet-head">
+        <h2>View</h2>
+        <button class="square" data-close data-icon="close" aria-label="Close"></button>
+      </div>
+      <h3>Display</h3>
+      <div class="segments">
+        <button data-mode="ar">Overlay</button><button data-mode="3d">3D</button
+        ><button data-mode="split">Split</button>
+      </div>
+      <p>Drag the 3D model to rotate. Pinch or scroll to zoom. Use two fingers to pan.</p>
+      <button id="flip" data-icon="flip">Flip camera</button>
+    </dialog>
+    <dialog id="layers-menu">
+      <div class="sheet-head">
+        <h2>Layers</h2>
+        <button class="square" data-close data-icon="close" aria-label="Close"></button>
+      </div>
+      <label>Heat colors<input type="checkbox" data-layer="heatmap" /></label>
+      <label>Reference spine<input type="checkbox" data-layer="showGhost" /></label>
+      <label>Vertical line<input type="checkbox" data-layer="showPlumb" /></label>
+      <label>Vertebra labels<input type="checkbox" data-layer="showLabels" /></label>
+      <label>Rib cage<input type="checkbox" data-layer="showRibs" /></label>
+      <label>Shoulder blades<input type="checkbox" data-layer="showScapulae" /></label>
+      <label>Rotation guides<input type="checkbox" data-layer="showRotation" /></label>
+      <label>Tilt angles<input type="checkbox" data-layer="showLevels" /></label>
+      <p class="note">
+        Each blue bar runs across a vertebra. Gold points toward the back. Green is close to the sample
+        reference, amber is farther away and red is farthest.
+      </p>
+    </dialog>
+    <dialog id="timer-menu">
+      <div class="sheet-head">
+        <h2>Capture timer</h2>
+        <button class="square" data-close data-icon="close" aria-label="Close"></button>
+      </div>
+      <div class="segments">
+        <button data-time="0" aria-pressed="true">Off</button><button data-time="3">3 sec</button
+        ><button data-time="5">5 sec</button><button data-time="10">10 sec</button>
+      </div>
+    </dialog>
+    <dialog id="busy">
+      <h2 id="progress" role="status">Starting…</h2>
+      <progress></progress><button data-cancel>Cancel</button>
+    </dialog>
+    <dialog id="problem">
+      <h2 id="failure">Source unavailable</h2>
+      <p></p>
+      <div class="choices">
+        <button class="primary" id="retry">Try again</button><button data-source="demo">Try demo</button
+        ><button data-close>Cancel</button>
+      </div>
+    </dialog>
+    <dialog id="review">
+      <div class="sheet-head">
+        <h2>Review capture</h2>
+        <button class="square" data-close data-icon="close" aria-label="Discard"></button>
+      </div>
+      <img alt="Capture preview" />
+      <p id="destination"></p>
+      <div class="choices">
+        <button class="primary" id="save">Save to captures</button><button data-close>Retake</button
+        ><button data-close>Discard</button>
+      </div>
+    </dialog>
+    <dialog id="comparison">
+      <div class="sheet-head">
+        <h2>Compare poses</h2>
+        <button class="square" data-close data-icon="close" aria-label="Close"></button>
+      </div>
+      <label>Reference<select id="reference"></select></label>
+      <div id="pair"></div>
+      <div id="differences"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

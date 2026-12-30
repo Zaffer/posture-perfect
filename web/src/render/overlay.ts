@@ -13,6 +13,8 @@ export interface OverlayOptions {
   showLabels: boolean;
   showGhost: boolean;
   heatmap: boolean;
+  focus?: string;
+  mirror?: boolean;
 }
 
 export const DEFAULT_OVERLAY: OverlayOptions = {
@@ -40,7 +42,7 @@ export function orientation(left: Vector3, up: Vector3) {
   if (!forward.lengthSq()) return new Quaternion();
   left.normalize();
   return new Quaternion().setFromRotationMatrix(
-    new Matrix4().makeBasis(left, forward.clone().cross(left), forward)
+    new Matrix4().makeBasis(left, forward.clone().cross(left), forward),
   );
 }
 
@@ -57,7 +59,7 @@ function fittedRotations(s: PostureSkeleton3D, centers: Vec3[]) {
     const tangent = delta(points[Math.min(i + 1, points.length - 1)], points[i - 1]).normalize();
     const rotation = boneRotation(v);
     return rotation.premultiply(
-      new Quaternion().setFromUnitVectors(UP.clone().applyQuaternion(rotation), tangent)
+      new Quaternion().setFromUnitVectors(UP.clone().applyQuaternion(rotation), tangent),
     );
   });
 }
@@ -84,8 +86,8 @@ function tiltColor(value: number | null, limit = 2) {
 // The estimator's spline knots are unevenly spaced. Resample along the same
 // curve so that the fitted meshes keep their relative anatomical spacing.
 const LEVEL_HEIGHTS = [
-  895, 926, 957, 989, 1024, 1055, 1085, 1114, 1141, 1168, 1195, 1220, 1246, 1272, 1296, 1318, 1338, 1357, 1374,
-  1390, 1406, 1422, 1438, 1454, 1472,
+  895, 926, 957, 989, 1024, 1055, 1085, 1114, 1141, 1168, 1195, 1220, 1246, 1272, 1296, 1318, 1338, 1357,
+  1374, 1390, 1406, 1422, 1438, 1454, 1472,
 ];
 
 function fitCenters(skel: PostureSkeleton3D) {
@@ -132,11 +134,13 @@ export function alignment(skel: PostureSkeleton3D) {
   const yaw = Math.atan2(rot[0][2], -rot[2][2]);
   // Compare horizontal offsets at each level. Different torso lengths and
   // spacing along the spline should not register as poor posture.
-  const target = centers.map((p, i): Vec3 => [
-    base[0] + Math.sin(yaw) * NEUTRAL_SAGITTAL_OFFSET_M[i],
-    p[1],
-    base[2] - Math.cos(yaw) * NEUTRAL_SAGITTAL_OFFSET_M[i],
-  ]);
+  const target = centers.map(
+    (p, i): Vec3 => [
+      base[0] + Math.sin(yaw) * NEUTRAL_SAGITTAL_OFFSET_M[i],
+      p[1],
+      base[2] - Math.cos(yaw) * NEUTRAL_SAGITTAL_OFFSET_M[i],
+    ],
+  );
   const colors = centers.map((p, i) => {
     const d = distance(p, target[i]);
     return HEAT[d < 0.025 ? 0 : d < 0.065 ? 1 : 2];

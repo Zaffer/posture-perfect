@@ -66,9 +66,17 @@ bun run dev     # Live local dev server
 bun run build   # Builds static bundle into ../dist/
 ```
 
+### Posture studio
+
+Choose **Try demo** to explore without a camera, **Use camera** for a live session, or **Open video** for a local clip. The [design brief](docs/design-brief.md) and [usability review](docs/usability-review.md) explain the interaction model.
+
+Select a measurement to highlight it and open its interactive diagram. On phones, tap **All 8** to see the full list. **View** switches between the original projection, the orbiting model and a split display.
+
+Use **Capture** to review a still, or set the timer for a hands-free capture. **Compare** shows the current pose next to a sample or a saved still in a shared 3D view. **Captures** holds photos and silent recordings in this tab until reload. Download anything you want to keep.
+
 ### Web overlays
 
-**Skeleton** opens with a shaded anatomical reference. The app fits it to your entered height, tracked joints and estimated spinal curve. Use **3D** to orbit and zoom, **Full body** to include the feet, or hide the rib cage to inspect the spine.
+**Skeleton** opens with a shaded anatomical reference. The app fits it to your entered height, tracked joints and estimated spinal curve. Use **3D** to orbit and zoom, **Fit full body** to include the feet, or hide the rib cage to inspect the spine.
 
 **Wireframe** shows posture guides on their own. Choose **Both** to draw them over the skeleton. Each view remembers its layer choices for the session. Wireframe also works if the atlas fails to load.
 
@@ -76,7 +84,7 @@ bun run build   # Builds static bundle into ../dist/
 - **Tilt angles** compares the ears, shoulders and hips to level. L↑ and R↑ identify the higher side of the tracked body. These values come from the 3D landmarks and stay the same as you orbit.
 - **Plumb Line** draws a vertical reference through the base of the spine. Hide it or turn on vertebral labels in the options panel.
 
-**Heat** is independent of the overlay style. Green, amber and red indicate increasing deviation from the app’s reference. The spine uses horizontal displacement at each fitted level (2.5 and 6.5 cm cutoffs). The head uses ear tilt (3° and 6°), while the shoulders and hips use tilt across each joint pair (2° and 4°). Uncolored bones provide context. These are visualization thresholds, separate from the posture score.
+**Heat** is independent of the overlay style. Green, amber and red indicate increasing deviation from the app’s reference. The spine uses horizontal displacement at each fitted level (2.5 and 6.5 cm cutoffs). The head uses ear tilt (3° and 6°), while the shoulders and hips use tilt across each joint pair (2° and 4°). Uncolored bones provide context. These thresholds control the visualization.
 
 The camera estimates pose. The atlas supplies bone shapes, relative spacing, and details such as fingers and toes that move together with the hand or foot. A camera cannot measure bone geometry. AR shows each estimate with the corresponding analyzed frame, so the video updates at the selected analysis rate. With manual analysis, press **Analyze** to refresh the frame.
 
