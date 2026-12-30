@@ -10,13 +10,14 @@
  */
 
 const BASE_URL_STORAGE_KEY = "pp_model_base_url";
+export const DEFAULT_CLOUD_CDN_BASE_URL = "https://pub-bbc2da3e99034a669fc0db56fb347d8c.r2.dev/";
 
 export interface ModelSpec {
   id: "nlf" | "spinepose" | "spinepose_lifter" | "bioskel";
   filename: string;
   label: string;
   approxMb: number;
-  fallbackUrl?: string;
+  fallbackUrls?: string[];
 }
 
 export const CLINICAL_MODELS: Record<ModelSpec["id"], ModelSpec> = {
@@ -24,23 +25,28 @@ export const CLINICAL_MODELS: Record<ModelSpec["id"], ModelSpec> = {
     id: "nlf",
     filename: "nlf_l_clinical_117_fp16.onnx",
     label: "NLF-L Clinical 117-Marker (FP16)",
-    approxMb: 237,
+    approxMb: 226,
+    fallbackUrls: [`${DEFAULT_CLOUD_CDN_BASE_URL}nlf_l_clinical_117_fp16.onnx`],
   },
   spinepose: {
     id: "spinepose",
     filename: "spinepose_l_fp16.onnx",
-    label: "DFKI SpinePose-L 2.1",
-    approxMb: 57,
-    fallbackUrl:
+    label: "DFKI SpinePose-L 2.1 (FP16)",
+    approxMb: 55,
+    fallbackUrls: [
+      `${DEFAULT_CLOUD_CDN_BASE_URL}spinepose_l_fp16.onnx`,
       "https://huggingface.co/dfki-av/spinepose/resolve/main/spinepose-l_32xb256-10e_simspine-256x192.onnx",
+    ],
   },
   spinepose_lifter: {
     id: "spinepose_lifter",
     filename: "spinepose_lifter_fp16.onnx",
-    label: "SpinePose 3D Lifter",
+    label: "SpinePose 3D Lifter (FP16)",
     approxMb: 5,
-    fallbackUrl:
+    fallbackUrls: [
+      `${DEFAULT_CLOUD_CDN_BASE_URL}spinepose_lifter_fp16.onnx`,
       "https://huggingface.co/dfki-av/spinepose/resolve/main/simspine/3d/onnx/spinepose_lifter_8xb256-90e_simspine-37x2.onnx",
+    ],
   },
   bioskel: {
     id: "bioskel",
@@ -178,9 +184,11 @@ export async function loadModelBytes(
     return cached;
   }
 
-  // 2. Fetch from configured base URL, falling back to official upstream Hugging Face ONNX if available
+  // 2. Fetch from configured base URL, falling back to Cloudflare R2 / upstream Hugging Face CDN
   const primaryUrl = `${getModelBaseUrl()}${spec.filename}`;
-  const candidateUrls = spec.fallbackUrl ? [primaryUrl, spec.fallbackUrl] : [primaryUrl];
+  const candidateUrls = [primaryUrl, ...(spec.fallbackUrls ?? [])].filter(
+    (u, idx, arr) => arr.indexOf(u) === idx
+  );
 
   let resp: Response | null = null;
   let activeUrl = primaryUrl;
@@ -188,11 +196,14 @@ export async function loadModelBytes(
 
   for (const url of candidateUrls) {
     activeUrl = url;
-    const isFallback = url === spec.fallbackUrl;
+    const isR2 = url.startsWith(DEFAULT_CLOUD_CDN_BASE_URL);
+    const isHf = url.includes("huggingface.co");
     onProgress?.(
-      isFallback
-        ? `Downloading ${spec.label} from official Hugging Face CDN...`
-        : `Downloading ${spec.label} (~${spec.approxMb} MB)...`,
+      isR2
+        ? `Downloading ${spec.label} (~${spec.approxMb} MB) from Cloudflare R2...`
+        : isHf
+          ? `Downloading ${spec.label} from Hugging Face CDN...`
+          : `Downloading ${spec.label} (~${spec.approxMb} MB)...`,
       0
     );
     try {

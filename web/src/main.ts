@@ -193,7 +193,7 @@ async function refreshModelPackStatus(autoSelectOnFirstLoad = false): Promise<vo
     startStatusEl.classList.remove("warn");
   } else {
     startStatusEl.textContent =
-      "v1.0 MediaPipe + v2.0 DFKI SpinePose-L auto-download from CDN/Hugging Face. For v3.0–v5.1 (NLF-L), run locally or import/host nlf_l_clinical_117_fp16.onnx in Settings (⚙).";
+      "All clinical models (v1.0 → v5.1) ready via Cloudflare R2 CDN & offline browser cache. Starting on v1.0 Lite — step up anytime.";
     startStatusEl.classList.remove("warn");
   }
   if (autoSelectOnFirstLoad) setEngineSelectValue("v1_0_mp_lite");
