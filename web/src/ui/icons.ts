@@ -34,6 +34,7 @@ const paths = {
   flip: "M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5",
   stand: "M10 4.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 7.5v6.5M8 10h8M12 14l-2.5 7M12 14l2.5 7",
   sit: "M8.5 4.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M10.5 7.5V14h5l2 6M10.5 10.5l4 1M6.5 10.5V17h7M7 17v3.5M13 17v3.5",
+  auto: "M12 3l2.1 6.9L21 12l-6.9 2.1L12 21l-2.1-6.9L3 12l6.9-2.1Z",
 };
 export const icon = (key: keyof typeof paths) =>
   `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;

@@ -10,7 +10,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="icon" href="./mark.svg" />
-    <script type="module" crossorigin src="./assets/index-CjOS51io.js"></script>
+    <script type="module" crossorigin src="./assets/index-BBm4YBvw.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/mediapipe-7wAeBDF4.js">
     <link rel="modulepreload" crossorigin href="./assets/ort-fg3nyHUx.js">
     <link rel="modulepreload" crossorigin href="./assets/three-3aK3RTGE.js">
@@ -55,7 +55,8 @@
         </h1>
         <p>Explore how your head, spine and hips line up with an interactive skeleton fitted to your pose.</p>
         <div class="segments posture-pick" role="group" aria-label="Posture position">
-          <button data-posture="standing" data-icon="stand" aria-pressed="true">Standing</button>
+          <button data-posture="auto" data-icon="auto" aria-pressed="true">Auto</button>
+          <button data-posture="standing" data-icon="stand" aria-pressed="false">Standing</button>
           <button data-posture="sitting" data-icon="sit" aria-pressed="false">Sitting</button>
         </div>
         <div class="choices">
@@ -91,11 +92,11 @@
           <button
             id="posture-toggle"
             aria-pressed="false"
-            data-icon="stand"
-            aria-label="Posture: Standing. Switch to sitting"
-            title="Switch between Standing and Sitting posture"
+            data-icon="auto"
+            aria-label="Posture: Auto. Click to change"
+            title="Auto-detect Standing or Sitting (click to cycle)"
           >
-            <span>Standing</span>
+            <span>Auto</span>
           </button>
           <button
             id="heat"
@@ -344,6 +345,7 @@
       <h3>Camera &amp; scale</h3>
       <label
         >Posture<select id="posture">
+          <option value="auto">Automatic</option>
           <option value="standing">Standing</option>
           <option value="sitting">Sitting</option>
         </select></label

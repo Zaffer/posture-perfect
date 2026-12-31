@@ -12,12 +12,14 @@ import { clearCachedModels, getCachedModelSizes } from "./engine/modelStore";
 import { OneEuroPoseFilter } from "./engine/oneEuro";
 import type { OrtBackendPref } from "./engine/ortRuntime";
 import { generateSyntheticDemoEstimate } from "./engine/poseEngine";
+import { PostureModeDetector } from "./engine/postureDetector";
 import { computePostureMetrics } from "./engine/postureMetrics";
 import { SpineSplineSolver } from "./engine/spineSolver";
 import {
   makePortraitAwareIntrinsics,
   type PostureMetrics,
   type PostureMode,
+  type PostureModePreference,
   type PostureSkeleton3D,
 } from "./engine/types";
 import { buildClinicalSnapshotCanvas } from "./render/arCanvas";
@@ -55,19 +57,22 @@ const ar = el("ar") as HTMLCanvasElement;
 const context = ar.getContext("2d")!;
 const viewer = new ClinicalThreeViewer(el("orbit"), el("atlas-preview") as HTMLCanvasElement);
 const solver = new SpineSplineSolver(175);
+const postureDetector = new PostureModeDetector("standing");
 const orchestrator = new ClinicalPoseOrchestrator();
 const filter = new OneEuroPoseFilter();
 const hw = detectHardwareCapabilities();
 let source: SourceMode = "idle",
   view: ViewMode = "3d",
   accepted = hasAccepted();
-let postureMode: PostureMode = (() => {
+let posturePref: PostureModePreference = (() => {
   try {
-    return localStorage.getItem("pp_posture_mode") === "sitting" ? "sitting" : "standing";
+    const saved = localStorage.getItem("pp_posture_mode");
+    return saved === "standing" || saved === "sitting" || saved === "auto" ? saved : "auto";
   } catch {
-    return "standing";
+    return "auto";
   }
 })();
+let postureMode: PostureMode = posturePref === "sitting" ? "sitting" : "standing";
 let requested: Exclude<SourceMode, "idle"> = "demo",
   movie: File | undefined;
 let stream: MediaStream | undefined, url: string | undefined;
@@ -133,43 +138,68 @@ const captures = new ClinicalCapturesStudio({
     if (!active) toast("Recording added to Captures");
   },
 });
-function setPostureMode(mode: PostureMode, announce = false) {
-  postureMode = mode;
-  try {
-    localStorage.setItem("pp_posture_mode", mode);
-  } catch {
-    /* Storage may be unavailable in private windows. */
-  }
-  solver.setPostureMode(mode);
-  reads.setPostureMode(mode);
-  select("posture").value = mode;
-  for (const b of all("[data-posture]")) b.setAttribute("aria-pressed", String(b.dataset.posture === mode));
+function syncPostureUI() {
+  select("posture").value = posturePref;
+  for (const b of all("[data-posture]")) b.setAttribute("aria-pressed", String(b.dataset.posture === posturePref));
   const toggle = btn("posture-toggle");
-  const sitting = mode === "sitting";
+  const sitting = postureMode === "sitting";
+  const isAuto = posturePref === "auto";
+  const detected = postureDetector.detected && source !== "idle" && source !== "demo";
+  const label = isAuto ? (detected ? (sitting ? "Auto · Sit" : "Auto · Stand") : "Auto") : sitting ? "Sitting" : "Standing";
+  const glyph = isAuto && !detected ? "auto" : sitting ? "sit" : "stand";
   toggle.setAttribute("aria-pressed", String(sitting));
   toggle.setAttribute(
     "aria-label",
-    sitting ? "Posture: Sitting. Switch to standing" : "Posture: Standing. Switch to sitting",
+    isAuto
+      ? `Posture: Auto (${sitting ? "sitting" : "standing"}). Click to switch`
+      : `Posture: ${sitting ? "Sitting" : "Standing"}. Click to switch`,
   );
-  toggle.title = sitting
-    ? "Sitting posture active (switch to Standing)"
-    : "Standing posture active (switch to Sitting)";
-  toggle.innerHTML =
-    icon(sitting ? "sit" : "stand") + "<span>" + (sitting ? "Sitting" : "Standing") + "</span>";
+  toggle.title = isAuto
+    ? `Auto posture (${detected ? `detected ${sitting ? "Sitting" : "Standing"}` : "tracks hips & knees"}). Click to cycle`
+    : `${sitting ? "Sitting" : "Standing"} posture locked. Click to cycle`;
+  toggle.innerHTML = icon(glyph) + "<span>" + label + "</span>";
+}
+function setPosturePreference(pref: PostureModePreference, announce = false) {
+  posturePref = pref;
+  try {
+    localStorage.setItem("pp_posture_mode", pref);
+  } catch {
+    /* Storage may be unavailable in private windows. */
+  }
+  if (pref === "auto") {
+    postureMode = postureDetector.detected ? postureDetector.mode : "standing";
+  } else {
+    postureMode = pref;
+  }
+  solver.setPostureMode(postureMode);
+  reads.setPostureMode(postureMode);
+  syncPostureUI();
   if (source === "demo") {
     pose = sample(elapsed);
     update();
   } else if (pose?.valid) {
-    pose = { ...pose, postureMode: mode };
+    pose = { ...pose, postureMode };
     update();
   }
-  if (announce) toast(sitting ? "Sitting posture reference" : "Standing posture reference");
+  if (announce) {
+    toast(
+      pref === "auto"
+        ? "Automatic standing / sitting detection"
+        : pref === "sitting"
+          ? "Sitting posture reference"
+          : "Standing posture reference",
+    );
+  }
 }
 for (const b of all("[data-posture]"))
-  b.onclick = () => setPostureMode(b.dataset.posture as PostureMode, false);
-on("posture-toggle", () => setPostureMode(postureMode === "standing" ? "sitting" : "standing", true));
-select("posture").onchange = () => setPostureMode(select("posture").value as PostureMode, true);
-setPostureMode(postureMode, false);
+  b.onclick = () => setPosturePreference(b.dataset.posture as PostureModePreference, false);
+on("posture-toggle", () => {
+  const next: PostureModePreference =
+    posturePref === "auto" ? "sitting" : posturePref === "sitting" ? "standing" : "auto";
+  setPosturePreference(next, true);
+});
+select("posture").onchange = () => setPosturePreference(select("posture").value as PostureModePreference, true);
+setPosturePreference(posturePref, false);
 
 function layers() {
   document.querySelectorAll<HTMLInputElement>("[data-layer]").forEach((box) => {
@@ -245,6 +275,13 @@ function reset() {
   metrics = null;
   filter.reset();
   orchestrator.resetTracking();
+  postureDetector.reset(posturePref === "sitting" ? "sitting" : "standing");
+  if (posturePref === "auto") {
+    postureMode = "standing";
+    solver.setPostureMode(postureMode);
+    reads.setPostureMode(postureMode);
+  }
+  syncPostureUI();
   manual = true;
   update();
 }
@@ -551,7 +588,21 @@ async function estimate(now: number) {
     const intr = makePortraitAwareIntrinsics(pending.width, pending.height, 74);
     const raw = await orchestrator.estimate(pending, now, intr);
     if (id !== epoch || rev !== revision) return;
-    const estimated = solver.solve(filter.apply(raw, performance.now() / 1000), intr);
+    const filtered = filter.apply(raw, performance.now() / 1000);
+    if (posturePref === "auto") {
+      const wasDetected = postureDetector.detected;
+      const det = postureDetector.update(filtered, now);
+      if (det.changed || det.mode !== postureMode || wasDetected !== postureDetector.detected) {
+        postureMode = det.mode;
+        solver.setPostureMode(postureMode);
+        reads.setPostureMode(postureMode);
+        syncPostureUI();
+        if (det.changed) {
+          toast(postureMode === "sitting" ? "Detected sitting posture" : "Detected standing posture");
+        }
+      }
+    }
+    const estimated = solver.solve(filtered, intr);
     const confident = (joint: string) => (raw.confidences[joint] ?? 1) >= 0.35;
     pose = estimated.valid && confident("left_shoulder") && confident("right_shoulder") ? estimated : null;
     if (pose && (!confident("left_ear") || !confident("right_ear"))) {

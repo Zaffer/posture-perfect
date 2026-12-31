@@ -3,6 +3,7 @@ import { canonicalizeMarkersForBioSkel, uncanonicalizePoint } from "./bioSkelEng
 import { buildLookAtMatrix, reconstructNlfAbsolute3D } from "./nlfEngine";
 import { OneEuroPoseFilter } from "./oneEuro";
 import { generateSyntheticDemoEstimate } from "./poseEngine";
+import { classifyPostureFrame, PostureModeDetector } from "./postureDetector";
 import { computePostureMetrics, POSTURE_REFERENCES } from "./postureMetrics";
 import { decodeSimCC } from "./spinePoseEngine";
 import { NEUTRAL_SAGITTAL_OFFSET_M, SEATED_SAGITTAL_OFFSET_M, SpineSplineSolver } from "./spineSolver";
@@ -254,5 +255,60 @@ describe("Posture Perfect TypeScript Biomechanical Engine", () => {
     const mSlumpPelvis = computePostureMetrics(sittingSolver.solve(slumpedPelvisEst, intr));
     expect(mSlumpPelvis.pelvicTiltDeg).toBeLessThan(-10);
     expect(mSlumpPelvis.flags.some((f) => f.includes("Seated Pelvic Slump"))).toBe(true);
+  });
+
+  it("automatically detects standing vs sitting from leg geometry with hysteresis and holds state behind a desk", () => {
+    const intr = makePortraitAwareIntrinsics(720, 1280, 72);
+    const standFront = generateSyntheticDemoEstimate(0.0, intr, 0, "standing");
+    const standSide = generateSyntheticDemoEstimate(0.0, intr, Math.PI / 2, "standing");
+    const sitFront = generateSyntheticDemoEstimate(0.0, intr, 0, "sitting");
+    const sitSide = generateSyntheticDemoEstimate(0.0, intr, Math.PI / 2, "sitting");
+
+    // Works in both front and side views
+    expect(classifyPostureFrame(standFront).mode).toBe("standing");
+    expect(classifyPostureFrame(standSide).mode).toBe("standing");
+    expect(classifyPostureFrame(sitFront).mode).toBe("sitting");
+    expect(classifyPostureFrame(sitSide).mode).toBe("sitting");
+
+    // Desk-occluded upper body (low knee confidence) returns null instead of false flipping
+    const behindDesk = {
+      ...sitFront,
+      confidences: {
+        ...sitFront.confidences,
+        left_knee: 0.1,
+        right_knee: 0.12,
+        left_ankle: 0.05,
+        right_ankle: 0.05,
+      },
+    };
+    const deskCls = classifyPostureFrame(behindDesk);
+    expect(deskCls.mode).toBeNull();
+    expect(deskCls.reason).toBe("knees_occluded");
+
+    // Temporal hysteresis: initial lock to sitting succeeds quickly (~250ms), single glitch frame doesn't flip,
+    // sustained standing (~800ms) switches cleanly, and desk occlusion preserves last detected state.
+    const detector = new PostureModeDetector("standing", { holdMs: 800, initialHoldMs: 250, minFrames: 4 });
+    expect(detector.update(sitFront, 0).mode).toBe("standing");
+    expect(detector.update(sitFront, 120).mode).toBe("standing");
+    const lockedSit = detector.update(sitFront, 300);
+    expect(lockedSit.mode).toBe("sitting");
+    expect(lockedSit.changed).toBe(true);
+    expect(detector.detected).toBe(true);
+
+    // Desk occlusion holds sitting without resetting
+    expect(detector.update(behindDesk, 600).mode).toBe("sitting");
+    expect(detector.update(behindDesk, 1200).mode).toBe("sitting");
+
+    // Brief standing glitch does not flip
+    expect(detector.update(standSide, 1300).mode).toBe("sitting");
+    expect(detector.update(sitSide, 1400).mode).toBe("sitting");
+
+    // Sustained standing over >= 800ms and >= 4 frames switches cleanly
+    expect(detector.update(standSide, 2000).mode).toBe("sitting");
+    expect(detector.update(standSide, 2300).mode).toBe("sitting");
+    expect(detector.update(standSide, 2600).mode).toBe("sitting");
+    const switchedStand = detector.update(standSide, 2900);
+    expect(switchedStand.mode).toBe("standing");
+    expect(switchedStand.changed).toBe(true);
   });
 });
