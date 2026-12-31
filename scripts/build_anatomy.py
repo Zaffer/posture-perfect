@@ -162,7 +162,7 @@ def shade(points, faces):
     return np.clip(np.exp(-5 * ao), 0.16, 1)
 
 
-def build(groups, pivots):
+def build(groups, pivots, *, credit=None):
     binary = bytearray()
     views, accessors, meshes, nodes = [], [], [], []
 
@@ -208,7 +208,7 @@ def build(groups, pivots):
         meshes.append({"primitives": [primitive]})
     asset = {
         "version": "2.0",
-        "copyright": "BodyParts3D, (c) The Database Center for Life Science "
+        "copyright": credit or "BodyParts3D, (c) The Database Center for Life Science "
         "licensed under CC Attribution-Share Alike 2.1 Japan. See anatomy.txt",
     }
     doc = {

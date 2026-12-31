@@ -1,6 +1,7 @@
 import { FilesetResolver, PoseLandmarker } from "@mediapipe/tasks-vision";
 import type { CameraIntrinsics, PostureMode, RawPoseEstimate, Vec2, Vec3 } from "./types";
 import { projectPoint } from "./types";
+import { measureFrame, type Reading } from "./heightCalibration";
 
 export type ModelVariant = "lite" | "full" | "heavy";
 
@@ -43,7 +44,7 @@ export class BrowserPoseEngine {
   public activeDelegate: "GPU" | "CPU" = "GPU";
   private lastTsMs = -1;
 
-  async init(variant: ModelVariant, preferredDelegate: "GPU" | "CPU"): Promise<void> {
+  async init(variant: ModelVariant, preferredDelegate: "GPU" | "CPU", calibration = false): Promise<void> {
     this.close();
     this.variant = variant;
     const vision = await FilesetResolver.forVisionTasks(WASM_ROOT);
@@ -56,7 +57,8 @@ export class BrowserPoseEngine {
           delegate: preferredDelegate,
         },
         runningMode: "VIDEO",
-        numPoses: 1,
+        numPoses: calibration ? 2 : 1,
+        outputSegmentationMasks: calibration,
         minPoseDetectionConfidence: 0.45,
         minPosePresenceConfidence: 0.45,
         minTrackingConfidence: 0.45,
@@ -69,11 +71,23 @@ export class BrowserPoseEngine {
           delegate: "CPU",
         },
         runningMode: "VIDEO",
-        numPoses: 1,
+        numPoses: calibration ? 2 : 1,
+        outputSegmentationMasks: calibration,
       });
       this.activeDelegate = "CPU";
     }
     this.lastTsMs = -1;
+  }
+
+  measure(video: HTMLVideoElement, lensCm: number): Reading {
+    if (!this.landmarker) throw new Error("Camera model unavailable");
+    const result = this.landmarker.detectForVideo(video, performance.now());
+    try {
+      if (result.landmarks.length > 1) return { hint: "Only one person should be in view." };
+      return measureFrame(lensCm, result.landmarks[0], result.segmentationMasks?.[0]);
+    } finally {
+      result.close();
+    }
   }
 
   estimate(

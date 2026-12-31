@@ -26,25 +26,28 @@ Everything below is handled in your browser's memory on your own device, and is 
 | **Live camera image** | Read frame by frame, run through pose-estimation models in your browser, and drawn back to your screen. Audio is not requested. | Each frame is discarded as later frames arrive. Nothing is kept after you close or reload the page. |
 | **Video file you load** | Read directly from your device by your browser. It is not uploaded. | When you close or reload the page. |
 | **Body landmarks, angles, scores, and other output** | Calculated from the image and shown on screen. | When you close or reload the page. |
-| **Height you type in** | Used to scale the 3D figure. | When you close or reload the page. |
+| **Height, optional widths and skeleton reference** | Fit the 3D figure. You choose the reference yourself. | When you close or reload the page, unless you choose “Remember fit on this device”. |
+| **Optional camera height estimate** | Uses the lens height you enter, temporary silhouettes and pose landmarks. | The camera stops after estimation or cancellation. Lens height stays in this tab until you reload or close it. |
 | **Photos, recordings, and annotations you capture** | Held in the page's memory so you can view, mark up, and download them. | When you close or reload the page, unless you download them. |
 
 **Downloads.** If you press a download button, or turn on "auto-save captures", your browser saves the file to your own device. From then on that file is yours to look after. It may show you, your body, your surroundings, and the Demo's output about you. The Operator never receives it.
 
 ## 2. What the Demo stores in your browser
 
-The Demo saves a small amount of non-personal data on your device so that it loads faster, can work offline, and does not ask you to accept the Terms on every visit. None of it is sent to the Operator.
+The Demo saves settings and app files on your device so that it loads faster, can work offline, and does not ask you to accept the Terms on every visit. None of it is sent to the Operator.
 
 | Stored item | Where | Purpose |
 | :--- | :--- | :--- |
 | Machine-learning model files | Browser private file storage (OPFS) | Avoids re-downloading large model files. |
 | App files and runtime files | Browser cache storage, managed by the Demo's service worker | Faster loading and offline use. |
 | The version of the Terms you accepted | Browser local storage, key `pp_terms_accepted` | So you are not asked again until the Terms change. |
+| Standing or sitting mode | Browser local storage, key `pp_posture_mode` | Restores the posture mode. |
+| Optional fit | Browser local storage, key `pp_skeleton_fit_v1` | Restores your height, selected reference and any widths you entered, only if you opt in. |
 | Installed app shortcut, only if you install it | Your device | Lets you open the Demo from your home screen. |
 
-The Demo does not set cookies and does not store your image, measurements, or results.
+The Demo does not set cookies. Anyone using this browser profile can see a saved fit. Use **Settings → Forget saved fit** to remove it. Withdrawing consent also clears the saved fit.
 
-**To remove everything:** use "Clear Cached Models" in the Demo's settings for the model files, and clear this site's data in your browser settings for the rest. Uninstall the app shortcut the same way you remove any other app.
+**To remove everything:** use "Clear model files" in the Demo's settings for the model files, and clear this site's data in your browser settings for the rest. Uninstall the app shortcut the same way you remove any other app.
 
 ## 3. What leaves your device: connections to third parties
 

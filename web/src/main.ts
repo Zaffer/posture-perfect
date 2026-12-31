@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import "./style.css";
+import { setupFit } from "./ui/fitSetup";
 import { stampDemoNotice, consent, hasAccepted } from "./ui/legal";
 import { detectHardwareCapabilities } from "./engine/capabilities";
 import {
@@ -150,8 +151,11 @@ function setPostureMode(mode: PostureMode, announce = false) {
     "aria-label",
     sitting ? "Posture: Sitting. Switch to standing" : "Posture: Standing. Switch to sitting",
   );
-  toggle.title = sitting ? "Sitting posture active (switch to Standing)" : "Standing posture active (switch to Sitting)";
-  toggle.innerHTML = icon(sitting ? "sit" : "stand") + "<span>" + (sitting ? "Sitting" : "Standing") + "</span>";
+  toggle.title = sitting
+    ? "Sitting posture active (switch to Standing)"
+    : "Standing posture active (switch to Sitting)";
+  toggle.innerHTML =
+    icon(sitting ? "sit" : "stand") + "<span>" + (sitting ? "Sitting" : "Standing") + "</span>";
   if (source === "demo") {
     pose = sample(elapsed);
     update();
@@ -333,17 +337,22 @@ function showStudio(mode: Exclude<SourceMode, "idle">) {
   layers();
   window.scrollTo(0, 0);
 }
-function scale() {
-  const h = Math.min(220, Math.max(120, Number(input("height").value) || 175));
-  input("height").value = String(h);
-  solver.setHeightCm(h);
-  orchestrator.setHeightCm(h);
-}
+const fitSetup = setupFit({
+  prepare: (ref) => viewer.prepareReference(ref),
+  apply: (fit) => {
+    viewer.applyReference(fit.reference);
+    solver.setFit(fit);
+    orchestrator.setHeightCm(fit.heightCm);
+    if (source !== "idle") reset();
+  },
+  notice: toast,
+  cameraAllowed: () => accepted,
+  idle: () => source === "idle",
+});
 // Serialize access to the shared inference engine, including a cancelled load.
 let initializing = Promise.resolve();
 async function start(mode: Exclude<SourceMode, "idle">) {
   stop();
-  scale();
   const id = epoch;
   if (mode === "demo") {
     showStudio(mode);
@@ -420,8 +429,11 @@ async function start(mode: Exclude<SourceMode, "idle">) {
   }
 }
 function choose() {
-  if (requested === "video") input("file").click();
-  else void start(requested);
+  if (requested === "demo") return void start(requested);
+  fitSetup.first(() => {
+    if (requested === "video") input("file").click();
+    else void start(requested);
+  });
 }
 for (const b of all("[data-source]"))
   b.onclick = () => {
@@ -461,6 +473,7 @@ on("retry", () => {
 on("withdraw", () => {
   accepted = false;
   consent(false);
+  fitSetup.forget();
   home();
   toast("Consent withdrawn");
 });
@@ -477,10 +490,6 @@ on("flip", () => {
   flip();
 });
 select("facing").onchange = flip;
-input("height").onchange = () => {
-  scale();
-  reset();
-};
 select("rotation").onchange = reset;
 select("rate").onchange = () => {
   el("analyze").hidden = source === "demo" || select("rate").value !== "-1";

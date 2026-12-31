@@ -1,3 +1,4 @@
+import type { SkeletonFit } from "./fit";
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
 export type Mat3 = [Vec3, Vec3, Vec3]; // rows [r0, r1, r2]; columns = [right, up, anterior_fwd]
@@ -95,6 +96,7 @@ export interface BonePose {
 }
 
 export interface PostureSkeleton3D {
+  fit?: SkeletonFit;
   valid: boolean;
   hipsVisible: boolean;
   vertebrae: BonePose[]; // 25 segments: S1, L5..L1, T12..T1, C7..C1

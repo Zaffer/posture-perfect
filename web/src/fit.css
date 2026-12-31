@@ -1,0 +1,124 @@
+#fit h3 {
+  margin: 20px 0 8px;
+}
+#fit .segments button {
+  padding: 0 6px;
+  font-size: 0.9rem;
+}
+#fit .note,
+#measure-height .note {
+  margin: 10px 0 14px;
+  line-height: 1.45;
+}
+.fit-row,
+#edit-fit,
+.fit-remember {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 52px;
+  font-size: 0.93rem;
+  font-weight: 500;
+}
+.fit-row span {
+  white-space: nowrap;
+  font-size: 0.85rem;
+  color: #435a54;
+}
+.fit-row input {
+  width: 80px;
+  max-width: none;
+  text-align: center;
+  border: 1px solid #b8c9c4;
+  border-radius: 10px;
+  background: white;
+  color: #153832;
+  padding: 10px 4px;
+}
+#estimate-height {
+  color: var(--teal);
+  background: #e6efea;
+  border: none;
+  font-size: 0.88rem;
+  margin-top: 4px;
+  width: 100%;
+}
+#fit details {
+  border-block: 1px solid var(--line);
+}
+#fit summary {
+  padding: 16px 0;
+  cursor: pointer;
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+#fit small {
+  float: right;
+  color: #506560;
+  font-weight: 400;
+}
+.fit-remember {
+  justify-content: flex-start;
+  font-size: 0.89rem;
+  cursor: pointer;
+  margin: 4px 0 10px;
+}
+#default-fit,
+#measure-cancel,
+#forget-fit {
+  margin-top: 6px;
+  background: transparent;
+  border: none;
+  color: var(--teal);
+  min-height: 42px;
+  font-size: 0.9rem;
+}
+#edit-fit {
+  margin-top: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+}
+#fit-summary {
+  color: var(--teal);
+  font-size: 0.88rem;
+}
+#measuring {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #102621;
+}
+#measure-video {
+  display: block;
+  width: 100%;
+  height: clamp(120px, 32dvh, 360px);
+  object-fit: contain;
+}
+#measuring::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed #ffffffa3;
+}
+#measure-status {
+  text-align: center;
+  color: var(--teal);
+  font-weight: 500;
+}
+
+#measure-use:not([hidden]) + #measure-start {
+  margin-top: 8px;
+}
+#measure-height:has(#measure-start[hidden], #measure-use:not([hidden])) > p:first-of-type {
+  display: none;
+}
+#measure-height:has(#measure-use:not([hidden])) .note {
+  display: none;
+}
+#measure-height:has(#measure-start[hidden]) #measure-cancel {
+  background: #fceae4;
+  color: #8c3922;
+}

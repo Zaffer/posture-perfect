@@ -1,3 +1,5 @@
+import type { Reference } from "../engine/fit";
+import { VERTEBRA_LEVELS } from "../engine/spineSolver";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -76,7 +78,50 @@ export class ClinicalThreeViewer {
   private arLayer = document.createElement("canvas").getContext("2d")!;
   private arDirty = true;
   private orbitDirty = true;
-  private atlas?: THREE.Group;
+  private atlas?: Anatomy;
+  private variants?: Promise<THREE.Group>;
+  private meshes?: THREE.Group;
+  private reference: Reference = "auto";
+
+  async prepareReference(reference: Reference) {
+    if (reference === "auto" || this.meshes) return;
+    // Both sets share one URL. No request includes the user's selection.
+    this.variants ??= new GLTFLoader().loadAsync("./models/references.glb").then(({ scene }) => {
+      const parts = [
+        ...VERTEBRA_LEVELS,
+        "skull",
+        "ribs",
+        "sternum",
+        "pelvis",
+        "left_clavicle",
+        "right_clavicle",
+        "left_scapula",
+        "right_scapula",
+      ];
+      for (const ref of ["female", "male"]) {
+        for (const name of parts) {
+          const node = scene.getObjectByName(ref + "_" + name);
+          if (!(node instanceof THREE.Mesh)) throw new Error("Missing reference mesh " + name);
+          node.geometry.computeVertexNormals();
+        }
+      }
+      return scene;
+    });
+    try {
+      this.meshes = await this.variants;
+    } catch (error) {
+      this.variants = undefined;
+      throw error;
+    }
+  }
+
+  applyReference(reference: Reference) {
+    this.reference = reference;
+    this.anatomy?.useReference(reference, this.meshes);
+    this.atlas?.useReference(reference, this.meshes);
+    this.previous = undefined;
+    this.drawPreview();
+  }
   private angle = "back";
 
   previewAngle(angle: string) {
@@ -121,11 +166,10 @@ export class ClinicalThreeViewer {
         try {
           this.anatomy = new Anatomy(model.scene);
           this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-          this.atlas = new Anatomy(model.scene).group;
-          this.atlas.visible = false;
-          this.scene.add(this.anatomy.group, this.atlas);
-          this.previous = undefined;
-          this.drawPreview();
+          this.atlas = new Anatomy(model.scene);
+          this.atlas.group.visible = false;
+          this.scene.add(this.anatomy.group, this.atlas.group);
+          this.applyReference(this.reference);
         } catch (error) {
           this.fallback(error);
         }
@@ -222,10 +266,10 @@ export class ClinicalThreeViewer {
     cam.position.set(side ? 2 : front ? -0.32 : 0.86, 1.35, side ? 0 : front ? 1.9 : -1.9);
     cam.lookAt(0, 1.24, 0.06);
     ctx.clearRect(0, 0, w, h);
-    this.atlas.visible = true;
+    this.atlas.group.visible = true;
     this.anatomy.group.visible = false;
     this.paint(ctx, cam);
-    this.atlas.visible = false;
+    this.atlas.group.visible = false;
     this.anatomy.group.visible = true;
     const scale = Math.min(w / 620, h / 580);
     const pixel = w / this.preview.clientWidth;

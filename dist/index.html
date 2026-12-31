@@ -10,11 +10,11 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="icon" href="./mark.svg" />
-    <script type="module" crossorigin src="./assets/index-CpNaARTP.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/ort-fg3nyHUx.js">
+    <script type="module" crossorigin src="./assets/index-CjOS51io.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/mediapipe-7wAeBDF4.js">
+    <link rel="modulepreload" crossorigin href="./assets/ort-fg3nyHUx.js">
     <link rel="modulepreload" crossorigin href="./assets/three-3aK3RTGE.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-C0_DnoT9.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-CdS5toKP.css">
   </head>
   <body>
     <header>
@@ -225,6 +225,117 @@
       >
       <button class="primary wide" id="continue" disabled>Continue</button>
     </dialog>
+    <dialog id="fit" aria-labelledby="fit-title">
+      <div class="sheet-head">
+        <h2 id="fit-title">Fit your skeleton</h2>
+        <button class="square" data-close data-icon="close" aria-label="Close fit settings"></button>
+      </div>
+      <form id="fit-form">
+        <div class="fit-row">
+          <label for="height">Standing height</label>
+          <span
+            ><input
+              id="height"
+              type="number"
+              inputmode="decimal"
+              min="120"
+              max="220"
+              step="0.1"
+              required
+              placeholder="175"
+              aria-label="Standing height in centimetres"
+            />
+            cm</span
+          >
+        </div>
+        <button type="button" id="estimate-height" data-icon="camera">Estimate with camera</button>
+        <p id="estimate-note" class="note" hidden></p>
+        <h3 id="reference-title">Skeleton reference</h3>
+        <div class="segments" role="group" aria-labelledby="reference-title">
+          <button type="button" data-reference="auto">Automatic</button>
+          <button type="button" data-reference="female">Female</button>
+          <button type="button" data-reference="male">Male</button>
+        </div>
+        <p id="reference-info" class="note" role="status"></p>
+        <details id="proportions">
+          <summary>Body proportions <small>Optional</small></summary>
+          <p class="note">
+            Measure straight across the shoulder tips or the widest points of the hip bones. Leave blank to
+            use tracked joints.
+          </p>
+          <label class="fit-row"
+            >Shoulder width
+            <span
+              ><input
+                id="shoulder-width"
+                type="number"
+                inputmode="decimal"
+                min="20"
+                max="65"
+                step="0.1"
+                placeholder="Auto"
+              />
+              cm</span
+            ></label
+          >
+          <label class="fit-row"
+            >Pelvic width
+            <span
+              ><input
+                id="pelvic-width"
+                type="number"
+                inputmode="decimal"
+                min="15"
+                max="50"
+                step="0.1"
+                placeholder="Auto"
+              />
+              cm</span
+            ></label
+          >
+        </details>
+        <label class="fit-remember"
+          ><input id="remember-fit" type="checkbox" /> Remember fit on this device</label
+        >
+        <button id="apply-fit" class="primary wide">Apply fit</button>
+        <button type="button" id="default-fit" class="wide">Use defaults</button>
+      </form>
+    </dialog>
+    <dialog id="measure-height" aria-labelledby="measure-title">
+      <div class="sheet-head">
+        <h2 id="measure-title">Estimate height</h2>
+        <button class="square" data-close data-icon="close" aria-label="Cancel measurement"></button>
+      </div>
+      <p>
+        Set the camera on a stable support. Keep it level, pointing straight ahead. Measure from the floor to
+        the centre of the lens (40–160 cm).
+      </p>
+      <label class="fit-row"
+        >Lens height
+        <span
+          ><input
+            type="number"
+            id="lens"
+            required
+            min="40"
+            max="160"
+            step="0.1"
+            inputmode="decimal"
+            placeholder="90"
+          />
+          cm</span
+        ></label
+      >
+      <p class="note">
+        Stand barefoot on the same floor, facing the camera. Keep your head and feet in view. Even a slight
+        tilt can affect the estimate.
+      </p>
+      <div id="measuring" hidden><video id="measure-video" muted playsinline></video></div>
+      <p role="status" id="measure-status">Video is processed on this device.</p>
+      <button id="measure-use" class="primary wide" hidden></button>
+      <button id="measure-start" class="primary wide">Start measuring</button>
+      <button class="wide" id="measure-cancel" data-close>Back to fit</button>
+    </dialog>
     <dialog id="preferences">
       <div class="sheet-head">
         <h2>Settings</h2>
@@ -237,7 +348,8 @@
           <option value="sitting">Sitting</option>
         </select></label
       >
-      <label>Height (cm)<input id="height" type="number" min="120" max="220" value="175" /></label>
+      <button id="edit-fit" class="wide">Skeleton fit <span id="fit-summary"></span></button>
+      <button id="forget-fit" class="wide" hidden>Forget saved fit</button>
       <label
         >Camera<select id="facing">
           <option value="user">Front</option>

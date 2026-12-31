@@ -10,3 +10,24 @@ https://github.com/jixiangying/skeleton/tree/e79d99d37f0d8001aa5cfb3c251fcb81ad6
 Changes include mesh simplification, axis conversion, vertex shading, grouping
 for articulation, vertebral pivot points and conversion to binary glTF.
 Each node lists the source FJ numbers in extras.parts.
+
+references.glb — Visible Human male and female skeleton references
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Seyed Hamidreza Alavi and Malte Asseln (2026). Visible-Human-3d-Models.
+https://doi.org/10.57967/hf/10464
+https://huggingface.co/datasets/BoneHub/visible-human-3d-models
+
+Andreassen, Hume, Hamilton, Walker, Higinbotham and Shelburne (2023).
+Three Dimensional Lower Extremity Musculoskeletal Geometry of the Visible
+Human Female and Male. Scientific Data.
+https://doi.org/10.1038/s41597-022-01905-2
+
+Source STL files from BoneHub's Educational Atlas
+https://github.com/BoneHub/Educational-Atlas/tree/c315569199186c94e72e4bc509cd0110eb3b78e6
+Changes include selection of the head, trunk and girdles, simplification,
+grouping, coordinate conversion, registration to the shared rig, vertex
+shading and conversion to binary glTF. The rig includes five lumbar levels.
+The additional L6 in the female dataset is omitted. The shared limb meshes
+are from anatomy.glb. No endorsement by the original authors is implied.

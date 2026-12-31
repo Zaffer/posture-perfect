@@ -1,3 +1,4 @@
+import type { SkeletonFit } from "./fit";
 /**
  * Real-time 25-segment biomechanical posture skeleton solver (TypeScript port of SpineSplineSolver).
  * Runs in <0.8 ms per frame on mobile browsers.
@@ -455,11 +456,17 @@ function makeLimbBone(name: string, p0: Vec3, p1: Vec3, rad: number, region: Bon
 
 export class SpineSplineSolver {
   private heightScale: number;
+  private fit?: SkeletonFit;
   private postureMode: PostureMode;
 
   constructor(userHeightCm = 175, postureMode: PostureMode = "standing") {
     this.heightScale = userHeightCm / 175.0;
     this.postureMode = postureMode;
+  }
+
+  setFit(fit: SkeletonFit): void {
+    this.setHeightCm(fit.heightCm);
+    this.fit = { ...fit };
   }
 
   setHeightCm(cm: number): void {
@@ -744,7 +751,8 @@ export class SpineSplineSolver {
     }
 
     const ribCurves3d: Vec3[][] = [];
-    const chestScale = Math.min(Math.max(shoulderWidth / 0.39, 0.75), 1.3);
+    const chestWidth = this.fit?.shoulderCm ? this.fit.shoulderCm / 100 : shoulderWidth;
+    const chestScale = Math.min(Math.max(chestWidth / 0.39, 0.75), 1.3);
     for (let idx = 6; idx <= 17; idx++) {
       const ribIdx = idx - 6; // 0=T12 .. 11=T1
       const v = vertebrae[idx];
@@ -822,7 +830,7 @@ export class SpineSplineSolver {
       }
     }
 
-    const hw = hipWidth * 0.62;
+    const hw = this.fit?.pelvisCm ? this.fit.pelvisCm / 200 : hipWidth * 0.62;
     let pelvisRing3d: Vec3[];
     if (mk.lasis && mk.rasis && mk.lpsis && mk.rpsis) {
       const symph = sub(mid(mk.lasis, mk.rasis), scale(pelvisUp, 0.085 * hs));
@@ -849,6 +857,7 @@ export class SpineSplineSolver {
 
     return {
       valid: true,
+      fit: this.fit,
       hipsVisible,
       vertebrae,
       bones,

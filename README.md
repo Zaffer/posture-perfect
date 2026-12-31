@@ -70,6 +70,8 @@ bun run build   # Builds static bundle into ../dist/
 
 Choose **Try demo** to explore without a camera, **Use camera** for a live session, or **Open video** for a local clip. The [design brief](docs/design-brief.md) and [usability review](docs/usability-review.md) explain the interaction model.
 
+Before your first camera or video session, enter standing height or choose **Estimate with camera**. Estimation needs a level camera, a measured lens height and a full-body view. Choose **Automatic**, **Female** or **Male** under **Skeleton reference**. You can skip setup, edit it later in **Settings → Skeleton fit**, or opt in to saving it in this browser. See [how skeleton fitting works](docs/skeleton-fit.md) for the reference models and limits of camera estimates.
+
 Select a measurement to highlight it and open its interactive diagram. On phones, tap **All 8** to see the full list. **View** switches between the original projection, the orbiting model and a split display.
 
 Use **Capture** to review a still, or set the timer for a hands-free capture. **Compare** shows the current pose next to a sample or a saved still in a shared 3D view. **Captures** holds photos and silent recordings in this tab until reload. Download anything you want to keep.

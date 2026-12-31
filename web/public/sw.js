@@ -1,7 +1,7 @@
-const CACHE_NAME = "posture-perfect-v8";
+const CACHE_NAME = "posture-perfect-v10";
 const MODEL_CACHE = "posture-perfect-models-v1";
 
-const SHELL_ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
+const SHELL_ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./mark.svg", "./icons/apple-touch-icon.png", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

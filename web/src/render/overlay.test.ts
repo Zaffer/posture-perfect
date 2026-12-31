@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { PerspectiveCamera, Vector3 } from "three";
+import { Mesh, PerspectiveCamera, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { generateSyntheticDemoEstimate } from "../engine/poseEngine";
 import { SpineSplineSolver, VERTEBRA_LEVELS } from "../engine/spineSolver";
@@ -100,6 +100,32 @@ describe("Overlay registration", () => {
     }
   });
 
+  it("keeps the spine visible through the chest in every anatomical view", async () => {
+    const atlas = await loadAtlas();
+    const s = demo();
+    const material = (name: string) => (atlas.group.getObjectByName(name) as Mesh).material;
+    const checkChest = (heatmap = false) => {
+      expect(material("ribs")).toMatchObject({
+        transparent: true,
+        depthWrite: false,
+        opacity: heatmap ? 0.4 * 0.8 : 0.4,
+      });
+      expect(material("sternum")).toMatchObject({
+        transparent: true,
+        depthWrite: false,
+        opacity: heatmap ? 0.24 * 0.8 : 0.24,
+      });
+      expect(material("T6")).toMatchObject({ opacity: 1, transparent: false });
+    };
+    checkChest();
+    for (const style of ["skeleton", "both"] as const) {
+      for (const heatmap of [true, false]) {
+        atlas.update(s, { ...DEFAULT_OVERLAY, style, heatmap }, alignment(s));
+        checkChest(heatmap);
+      }
+    }
+  });
+
   it("uses the entered height and individual shoulder blade estimates", async () => {
     const atlas = await loadAtlas();
     const short = new SpineSplineSolver(150).solve(generateSyntheticDemoEstimate(0, intr), intr);
@@ -129,5 +155,49 @@ describe("Overlay registration", () => {
       expect(atlas.group.getObjectByName(name)!.visible).toBe(false);
     }
     expect(atlas.group.getObjectByName("right_hand")!.visible).toBe(true);
+  });
+});
+
+describe("Anatomical references", () => {
+  it("swaps both sets of CT geometry without moving tracked joints or changing limb geometry", async () => {
+    const data = await Bun.file(new URL("../../public/models/references.glb", import.meta.url)).arrayBuffer();
+    const variants = (await new GLTFLoader().parseAsync(data, "")).scene;
+    expect(variants.children).toHaveLength(66);
+    const atlas = await loadAtlas();
+    const part = (name: string) => atlas.group.getObjectByName(name) as Mesh;
+    const base = part("skull").geometry;
+    const hand = part("left_hand").geometry;
+    const solver = new SpineSplineSolver();
+    const raw = generateSyntheticDemoEstimate(0, intr);
+    const joints = structuredClone(raw.joints3d);
+    for (const reference of ["female", "male", "auto"] as const) {
+      solver.setFit({ reference, heightCm: 175, shoulderCm: 36, pelvisCm: 30 });
+      const s = solver.solve(raw, intr);
+      expect(s.joints3d).toEqual(joints);
+      atlas.useReference(reference, variants);
+      atlas.update(s, DEFAULT_OVERLAY, alignment(s));
+      expect(part("left_hand").geometry === hand).toBe(true);
+      expect(part("skull").geometry === base).toBe(reference === "auto");
+      if (reference === "auto") continue;
+      for (const name of [
+        ...VERTEBRA_LEVELS,
+        "skull",
+        "ribs",
+        "sternum",
+        "pelvis",
+        "left_scapula",
+        "right_scapula",
+        "left_clavicle",
+        "right_clavicle",
+      ]) {
+        const node = variants.getObjectByName(reference + "_" + name) as Mesh;
+        expect(node).toBeDefined();
+        expect(node.geometry === part(name).geometry).toBe(true);
+        expect(node.geometry.getAttribute("position").count).toBeGreaterThan(30);
+      }
+      const width = (name: string) => new Vector3().setFromMatrixColumn(part(name).matrix, 0).length();
+      expect(width("pelvis") * 289).toBeCloseTo(0.3, 5);
+      expect(width("ribs") * 326).toBeCloseTo(0.36, 5);
+    }
   });
 });

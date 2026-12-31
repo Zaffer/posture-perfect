@@ -59,6 +59,13 @@ Where the Demo shows a shaded skeleton, it uses `anatomy.glb`, an adaptation of 
 Changes made: mesh simplification, axis conversion, vertex shading, grouping for articulation, vertebral pivot points, and conversion to binary glTF. The adapted model is distributed under the same licence. Full details are in the `anatomy.txt` file served alongside it.
 Source: https://dbarchive.biosciencedbc.jp/en/bodyparts3d/
 
+### Optional Visible Human references
+
+The skull, spine, ribs, sternum, shoulder girdle and pelvis in `references.glb` come from the [BoneHub Visible Human dataset](https://huggingface.co/datasets/BoneHub/visible-human-3d-models) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We selected, simplified, grouped and aligned the meshes to the shared skeleton rig, added vertex shading and converted them to binary glTF. See the [model credits](../web/public/models/anatomy.txt) for source files and details.
+
+- Seyed Hamidreza Alavi and Malte Asseln (2026). [Visible-Human-3d-Models](https://doi.org/10.57967/hf/10464).
+- Andreassen, Hume, Hamilton, Walker, Higinbotham and Shelburne (2023). [Three Dimensional Lower Extremity Musculoskeletal Geometry of the Visible Human Female and Male](https://doi.org/10.1038/s41597-022-01905-2). Scientific Data.
+
 ## Other references
 
 The marker set queried from NLF follows the BML-MoVi optical motion-capture layout (BioMotionLab, York University). The spine and posture geometry draws on published anatomical reference values. No third-party data from these sources is distributed with the Demo.

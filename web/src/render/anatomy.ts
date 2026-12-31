@@ -1,3 +1,4 @@
+import type { Reference } from "../engine/fit";
 import { type BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Vector3 } from "three";
 import type { PostureSkeleton3D } from "../engine/types";
 import { VERTEBRA_LEVELS } from "../engine/spineSolver";
@@ -28,10 +29,17 @@ function anchored(at: Vector3, pivot: Vector3, rotation: Quaternion, scale: Vect
 
 type Part = Mesh<BufferGeometry, MeshStandardMaterial>;
 const IVORY = "#f5e7cf";
+const SOFT_OPACITY = 0.6;
+const SOFT_PARTS = new Set(["skull", "left_hand", "right_hand", "left_foot", "right_foot"]);
+// The sternum projects directly over the spine when viewed from the front.
+const CHEST_OPACITY = { ribs: 0.4, sternum: 0.24 };
 
 /** Pose the same immutable, millimetre-scale atlas for camera, orbit and split views. */
 export class Anatomy {
   readonly group = new Group();
+  private original = new Map<string, BufferGeometry>();
+  private variants?: Group;
+  private active: Reference = "auto";
   private parts = new Map<string, Part>();
   private pivots: Vector3[];
   private spans: Vector3[];
@@ -40,18 +48,24 @@ export class Anatomy {
     for (const node of model.children) {
       if (!(node instanceof Mesh)) continue;
       node.geometry.computeVertexNormals();
+      const soft = SOFT_PARTS.has(node.name);
+      const chest = node.name === "ribs" || node.name === "sternum" ? node.name : null;
       const mesh = new Mesh(
         node.geometry,
         new MeshStandardMaterial({
           vertexColors: true,
           color: IVORY,
           roughness: 0.68,
-        })
+          transparent: soft || !!chest,
+          depthWrite: !chest,
+          opacity: chest ? CHEST_OPACITY[chest] : soft ? SOFT_OPACITY : 1,
+        }),
       );
       mesh.name = node.name;
       mesh.matrixAutoUpdate = false;
       mesh.matrix.copy(node.matrix);
       mesh.userData = node.userData;
+      this.original.set(node.name, mesh.geometry);
       this.parts.set(node.name, mesh);
       this.group.add(mesh);
     }
@@ -59,7 +73,19 @@ export class Anatomy {
     this.spans = this.pivots.map((_, i, a) => delta(a[Math.min(24, i + 1)], a[Math.max(0, i - 1)]));
   }
 
+  useReference(reference: Reference, variants = this.variants) {
+    this.variants = variants;
+    if (reference === this.active || (!variants && reference !== "auto")) return;
+    for (const [name, part] of this.parts) {
+      const replacement =
+        reference === "auto" ? undefined : variants?.getObjectByName(reference + "_" + name);
+      part.geometry = replacement instanceof Mesh ? replacement.geometry : this.original.get(name)!;
+    }
+    this.active = reference;
+  }
+
   update(s: PostureSkeleton3D, opts: OverlayOptions, heat: Alignment) {
+    this.useReference(s.fit?.reference ?? "auto");
     const { bones, vertebrae, joints3d: j } = s;
     for (const part of this.parts.values()) part.visible = false;
     const place = (name: string, matrix: Matrix4, color?: string) => {
@@ -68,12 +94,9 @@ export class Anatomy {
       part.matrix.copy(matrix);
       part.matrixWorldNeedsUpdate = true;
       part.material.color.set(opts.heatmap && color ? color : IVORY);
-      // Keep the spine readable through the anterior chest in Heat mode.
-      const fade = (opts.heatmap || opts.style === "both") && (name === "ribs" || name === "sternum");
-      if (part.material.transparent !== fade) part.material.needsUpdate = true;
-      part.material.transparent = fade;
-      part.material.depthWrite = !fade;
-      part.material.opacity = fade ? (opts.heatmap ? 0.32 : 0.6) : 1;
+      if (name === "ribs" || name === "sternum") {
+        part.material.opacity = CHEST_OPACITY[name] * (opts.heatmap ? 0.8 : 1);
+      }
     };
     const size = (bones.skull.rad / 0.085) * (1.75 / 1700);
     const uniform = new V(size, size, size);
@@ -83,8 +106,11 @@ export class Anatomy {
     const hips = world(bones.pelvis.pos);
     const chest = orientation(delta(left, right), delta(mid, hips));
     const pelvis = boneRotation(bones.pelvis);
-    const width = clamp(left.distanceTo(right) / 326, size * 0.8, size * 1.25);
-    const hipWidth = clamp(bones.pelvis.len / 124, size * 0.85, size * 1.2);
+    const shoulderSpan = s.fit?.shoulderCm ? s.fit.shoulderCm / 100 : left.distanceTo(right);
+    const width = clamp(shoulderSpan / 326, size * 0.8, size * 1.25);
+    const hipWidth = s.fit?.pelvisCm
+      ? s.fit.pelvisCm / 100 / 289
+      : clamp(bones.pelvis.len / 124, size * 0.85, size * 1.2);
     const spine = heat.centers.map(world);
     const pelvicFit = anchored(spine[0], this.pivots[0], pelvis, new V(hipWidth, size, size));
     place("S1", pelvicFit, heat.colors[0]);
@@ -112,7 +138,7 @@ export class Anatomy {
       j.left_ear && j.right_ear && j.nose
         ? orientation(
             delta(world(j.left_ear), world(j.right_ear)),
-            delta(world(j.nose), ears).cross(delta(world(j.left_ear), world(j.right_ear)))
+            delta(world(j.nose), ears).cross(delta(world(j.left_ear), world(j.right_ear))),
           )
         : boneRotation(bones.skull);
     place("skull", anchored(ears, new V(0, 1503, 80), head, uniform), heat.head);
@@ -136,14 +162,14 @@ export class Anatomy {
       place(
         name("clavicle"),
         segment(notch, socket, notch.clone().applyMatrix4(cage), shoulder, chest, size),
-        heat.shoulder
+        heat.shoulder,
       );
       if (opts.showScapulae) {
         const poly = s.scapulaPolys3d[name("scapula")];
         const blade = poly
           ? orientation(
               delta(world(poly[0]), world(poly[1])).multiplyScalar(sign),
-              delta(world(poly[1]), world(poly[2]))
+              delta(world(poly[1]), world(poly[2])),
             )
           : chest;
         const rotation = chest.clone().slerp(blade, 0.6);
@@ -151,7 +177,11 @@ export class Anatomy {
           const degrees = side === "left" ? s.bioSkel.scapulaRotLDeg : s.bioSkel.scapulaRotRDeg;
           rotation.multiply(new Quaternion().setFromAxisAngle(new V(0, 0, sign), (degrees * Math.PI) / 180));
         }
-        place(name("scapula"), anchored(shoulder, socket, rotation, new V(width, size, depth)), heat.shoulder);
+        place(
+          name("scapula"),
+          anchored(shoulder, socket, rotation, new V(width, size, depth)),
+          heat.shoulder,
+        );
       }
 
       const elbow = point(211, 1037, 74),
