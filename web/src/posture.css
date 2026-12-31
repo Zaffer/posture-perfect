@@ -1,0 +1,160 @@
+#toolbar {
+  position: relative;
+}
+#toolbar > #posture-toggle {
+  gap: 6px;
+  width: auto;
+  white-space: nowrap;
+  padding-inline: 12px;
+}
+#toolbar #posture-toggle span {
+  display: flex;
+  align-items: center;
+}
+#posture-toggle [data-icon] svg {
+  width: 15px;
+  height: 15px;
+}
+#posture-toggle[aria-expanded="true"] [data-icon] {
+  transform: rotate(180deg);
+}
+#posture-detail:not(:empty) {
+  color: var(--teal);
+}
+#posture-detail:not(:empty)::before {
+  content: "·";
+  margin-right: 6px;
+}
+#posture-toggle[data-detection="held"] #posture-detail {
+  color: var(--muted);
+}
+#toolbar #posture-detail:empty {
+  display: none;
+}
+#posture-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 90px;
+  z-index: 5;
+  width: min(270px, calc(100vw - 24px));
+  padding: 8px;
+  border-radius: 16px;
+  background: #fafbf7;
+  box-shadow: 0 10px 36px #051d2533;
+  border: 1px solid var(--line);
+}
+#posture-menu h3 {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin: 4px 10px 8px;
+}
+#toolbar #posture-menu button {
+  border: 0;
+  background: transparent;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 10px;
+  min-height: 46px;
+  gap: 10px;
+  text-align: left;
+  font-size: 0.9rem;
+}
+#toolbar #posture-menu button:hover {
+  background: #edf1ed;
+}
+#toolbar #posture-menu button[aria-pressed="true"] {
+  background: var(--mist);
+  color: var(--teal);
+}
+#posture-menu [data-icon="check"] {
+  display: flex;
+  margin-left: auto;
+  visibility: hidden;
+}
+#posture-menu [aria-pressed="true"] [data-icon="check"] {
+  visibility: visible;
+}
+#posture-hint {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.78rem;
+  margin-top: 3px;
+}
+@media (max-width: 1150px) {
+  #posture-menu {
+    right: 0;
+  }
+}
+@media (max-width: 575px), (min-width: 1151px) and (max-width: 1240px) {
+  #toolbar > #posture-toggle {
+    gap: 2px;
+    padding-inline: 5px;
+    font-size: 0.8rem;
+  }
+  #toolbar #posture-toggle:has(#posture-detail:not(:empty)) {
+    display: grid;
+    grid-template-columns: auto auto auto;
+    justify-items: center;
+    row-gap: 0;
+    padding-block: 4px;
+  }
+  #toolbar #posture-toggle:has(#posture-detail:not(:empty)) > :is(#posture-glyph, [data-icon]) {
+    grid-row: 1 / 3;
+  }
+  #posture-toggle [data-icon] {
+    grid-column: 3;
+  }
+  #toolbar #posture-detail:not(:empty) {
+    grid-area: 2/2;
+    font-size: 0.72rem;
+  }
+  #posture-detail::before {
+    display: none;
+  }
+}
+@media (max-width: 460px) {
+  #toolbar .segments button {
+    padding-inline: 4px;
+  }
+  #toolbar > #posture-toggle {
+    padding-inline: 0;
+    width: 92px;
+    flex: none;
+    gap: 1px;
+  }
+}
+@media (max-width: 399px) {
+  /* Heat is also available in Layers. */
+  #toolbar > #heat {
+    display: none;
+  }
+}
+@media (max-width: 355px) {
+  #toolbar .segments button {
+    padding-inline: 2px;
+  }
+  #toolbar > #posture-toggle {
+    width: 78px;
+    font-size: .75rem;
+    gap: 0;
+  }
+  #posture-glyph svg {
+    width: 16px;
+  }
+  #posture-toggle [data-icon] svg {
+    width: 12px;
+  }
+}
+@media (max-height: 540px) and (min-width: 560px) {
+  #toolbar > #posture-toggle {
+    width: 100%;
+    padding-inline: 2px;
+    gap: 4px;
+  }
+  #posture-menu {
+    top: 0;
+    right: calc(100% + 8px);
+  }
+}

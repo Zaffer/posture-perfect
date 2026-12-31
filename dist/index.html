@@ -10,11 +10,11 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="icon" href="./mark.svg" />
-    <script type="module" crossorigin src="./assets/index-BBm4YBvw.js"></script>
+    <script type="module" crossorigin src="./assets/index-BLansXSw.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/mediapipe-7wAeBDF4.js">
     <link rel="modulepreload" crossorigin href="./assets/ort-fg3nyHUx.js">
     <link rel="modulepreload" crossorigin href="./assets/three-3aK3RTGE.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-CdS5toKP.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-kD59HQrT.css">
   </head>
   <body>
     <header>
@@ -91,13 +91,23 @@
           </div>
           <button
             id="posture-toggle"
-            aria-pressed="false"
-            data-icon="auto"
-            aria-label="Posture: Auto. Click to change"
-            title="Auto-detect Standing or Sitting (click to cycle)"
+            aria-expanded="false"
+            aria-controls="posture-menu"
+            aria-label="Choose posture"
           >
-            <span>Auto</span>
+            <span id="posture-glyph"></span>
+            <span id="posture-label">Auto</span>
+            <span id="posture-detail"></span>
+            <span data-icon="down"></span>
           </button>
+          <div id="posture-menu" role="group" aria-labelledby="posture-title" hidden>
+            <h3 id="posture-title">Posture mode</h3>
+            <button data-posture="auto" data-icon="detect">
+              <span>Auto<small id="posture-hint"></small></span><span data-icon="check"></span>
+            </button>
+            <button data-posture="standing" data-icon="stand">Standing<span data-icon="check"></span></button>
+            <button data-posture="sitting" data-icon="sit">Sitting<span data-icon="check"></span></button>
+          </div>
           <button
             id="heat"
             aria-pressed="false"

@@ -469,7 +469,7 @@ footer {
 #toolbar > button {
   min-height: 48px;
 }
-#posture-toggle[aria-pressed="true"],
+#posture-toggle[aria-expanded="true"],
 #heat[aria-pressed="true"],
 #timer[aria-pressed="true"] {
   background: var(--mist);

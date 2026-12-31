@@ -31,6 +31,8 @@ import { icon, mountIcons } from "./ui/icons";
 import { Readings, compare, type Sample } from "./ui/readings";
 import "./sheets.css";
 import "./responsive.css";
+import "./posture.css";
+import { postureLabel, type Detection } from "./ui/posturePicker";
 
 type SourceMode = "idle" | "camera" | "video" | "demo";
 type ViewMode = "ar" | "3d" | "split";
@@ -138,26 +140,25 @@ const captures = new ClinicalCapturesStudio({
     if (!active) toast("Recording added to Captures");
   },
 });
+const postureToggle = btn("posture-toggle");
+const postureMenu = el("posture-menu");
+function detectionState(): Detection {
+  if (source === "demo") return "demo";
+  if (!postureDetector.detected) return "waiting";
+  return postureDetector.classification.mode === postureDetector.mode ? "detected" : "held";
+}
 function syncPostureUI() {
   select("posture").value = posturePref;
   for (const b of all("[data-posture]")) b.setAttribute("aria-pressed", String(b.dataset.posture === posturePref));
-  const toggle = btn("posture-toggle");
-  const sitting = postureMode === "sitting";
-  const isAuto = posturePref === "auto";
-  const detected = postureDetector.detected && source !== "idle" && source !== "demo";
-  const label = isAuto ? (detected ? (sitting ? "Auto · Sit" : "Auto · Stand") : "Auto") : sitting ? "Sitting" : "Standing";
-  const glyph = isAuto && !detected ? "auto" : sitting ? "sit" : "stand";
-  toggle.setAttribute("aria-pressed", String(sitting));
-  toggle.setAttribute(
-    "aria-label",
-    isAuto
-      ? `Posture: Auto (${sitting ? "sitting" : "standing"}). Click to switch`
-      : `Posture: ${sitting ? "Sitting" : "Standing"}. Click to switch`,
-  );
-  toggle.title = isAuto
-    ? `Auto posture (${detected ? `detected ${sitting ? "Sitting" : "Standing"}` : "tracks hips & knees"}). Click to cycle`
-    : `${sitting ? "Sitting" : "Standing"} posture locked. Click to cycle`;
-  toggle.innerHTML = icon(glyph) + "<span>" + label + "</span>";
+  const state = detectionState();
+  const { label, detail, description, hint, glyph } = postureLabel(posturePref, postureMode, state);
+  postureToggle.title = "Posture: " + description;
+  postureToggle.setAttribute("aria-label", "Choose posture. " + description);
+  postureToggle.dataset.detection = posturePref === "auto" ? state : "manual";
+  el("posture-glyph").innerHTML = icon(glyph);
+  el("posture-label").textContent = label;
+  el("posture-detail").textContent = detail;
+  el("posture-hint").textContent = hint;
 }
 function setPosturePreference(pref: PostureModePreference, announce = false) {
   posturePref = pref;
@@ -191,13 +192,27 @@ function setPosturePreference(pref: PostureModePreference, announce = false) {
     );
   }
 }
-for (const b of all("[data-posture]"))
-  b.onclick = () => setPosturePreference(b.dataset.posture as PostureModePreference, false);
-on("posture-toggle", () => {
-  const next: PostureModePreference =
-    posturePref === "auto" ? "sitting" : posturePref === "sitting" ? "standing" : "auto";
-  setPosturePreference(next, true);
-});
+function showPostureMenu(show: boolean) {
+  postureMenu.hidden = !show;
+  postureToggle.setAttribute("aria-expanded", String(show));
+  if (show) postureMenu.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+}
+for (const b of all("[data-posture]")) {
+  b.onclick = () => {
+    setPosturePreference(b.dataset.posture as PostureModePreference);
+    if (postureMenu.contains(b)) {
+      showPostureMenu(false);
+      postureToggle.focus();
+    }
+  };
+}
+postureToggle.onclick = () => showPostureMenu(postureMenu.hidden);
+function dismissPostureMenu(event: Event) {
+  if (postureMenu.hidden || !(event.target instanceof Node)) return;
+  if (!postureMenu.contains(event.target) && !postureToggle.contains(event.target)) showPostureMenu(false);
+}
+document.addEventListener("pointerdown", dismissPostureMenu);
+document.addEventListener("focusin", dismissPostureMenu);
 select("posture").onchange = () => setPosturePreference(select("posture").value as PostureModePreference, true);
 setPosturePreference(posturePref, false);
 
@@ -286,6 +301,7 @@ function reset() {
   update();
 }
 function stop() {
+  showPostureMenu(false);
   epoch++;
   if (captures.isRecording) captures.toggleRecording(activeCanvas(), metrics);
   stream?.getTracks().forEach((t) => {
@@ -360,6 +376,7 @@ on("pause", () => pause(!paused));
 function showStudio(mode: Exclude<SourceMode, "idle">) {
   dialog("busy").close();
   source = mode;
+  syncPostureUI();
   elapsed = 1.8;
   el("entry").hidden = true;
   el("studio").hidden = false;
@@ -589,18 +606,16 @@ async function estimate(now: number) {
     const raw = await orchestrator.estimate(pending, now, intr);
     if (id !== epoch || rev !== revision) return;
     const filtered = filter.apply(raw, performance.now() / 1000);
+    // Keep the suggestion current while a manual choice controls the overlay.
+    const previousState = detectionState();
+    const det = postureDetector.update(filtered, now);
     if (posturePref === "auto") {
-      const wasDetected = postureDetector.detected;
-      const det = postureDetector.update(filtered, now);
-      if (det.changed || det.mode !== postureMode || wasDetected !== postureDetector.detected) {
+      if (det.mode !== postureMode) {
         postureMode = det.mode;
         solver.setPostureMode(postureMode);
         reads.setPostureMode(postureMode);
-        syncPostureUI();
-        if (det.changed) {
-          toast(postureMode === "sitting" ? "Detected sitting posture" : "Detected standing posture");
-        }
       }
+      if (det.changed || previousState !== detectionState()) syncPostureUI();
     }
     const estimated = solver.solve(filtered, intr);
     const confident = (joint: string) => (raw.confidences[joint] ?? 1) >= 0.35;
@@ -815,6 +830,20 @@ async function expand() {
 }
 on("full", expand);
 document.addEventListener("keydown", (event) => {
+  if (!postureMenu.hidden) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      showPostureMenu(false);
+      postureToggle.focus();
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const choices = [...all("#posture-menu button")];
+      const index = choices.indexOf(document.activeElement as HTMLButtonElement);
+      const step = event.key === "ArrowUp" ? -1 : 1;
+      choices[(index + step + choices.length) % choices.length].focus();
+    }
+    return;
+  }
   if (event.key === "Escape" && !document.querySelector("dialog[open]"))
     document.body.classList.remove("expanded");
   if (
