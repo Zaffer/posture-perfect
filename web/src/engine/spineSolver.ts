@@ -7,6 +7,7 @@ import type {
   BoneRegion,
   CameraIntrinsics,
   Mat3,
+  PostureMode,
   PostureSkeleton3D,
   RawPoseEstimate,
   Vec2,
@@ -39,6 +40,18 @@ export const NEUTRAL_SAGITTAL_OFFSET_M = [
   0.012, 0.022, 0.026, 0.02, 0.008,
   -0.006, -0.018, -0.028, -0.036, -0.042, -0.045, -0.044, -0.04, -0.033, -0.024, -0.014, -0.004,
   0.004, 0.01, 0.014, 0.016, 0.014, 0.008, 0.002,
+];
+
+/**
+ * Physiological seated neutral sagittal curve (meters anterior relative to S1).
+ * Sitting with ~90° hip flexion rotates the pelvis posteriorly by ~15-20°, naturally
+ * flattening lumbar lordosis by ~40-45% while stacking the thorax and head over the sit bones.
+ */
+export const SEATED_SAGITTAL_OFFSET_M = [
+  0.0,
+  0.006, 0.011, 0.013, 0.01, 0.004,
+  -0.004, -0.013, -0.022, -0.029, -0.034, -0.036, -0.036, -0.032, -0.026, -0.019, -0.011, -0.003,
+  0.003, 0.008, 0.011, 0.013, 0.011, 0.006, 0.002,
 ];
 
 const RIB_WIDTH = [0.1, 0.116, 0.13, 0.14, 0.148, 0.152, 0.15, 0.144, 0.135, 0.122, 0.105, 0.085];
@@ -442,13 +455,23 @@ function makeLimbBone(name: string, p0: Vec3, p1: Vec3, rad: number, region: Bon
 
 export class SpineSplineSolver {
   private heightScale: number;
+  private postureMode: PostureMode;
 
-  constructor(userHeightCm = 175) {
+  constructor(userHeightCm = 175, postureMode: PostureMode = "standing") {
     this.heightScale = userHeightCm / 175.0;
+    this.postureMode = postureMode;
   }
 
   setHeightCm(cm: number): void {
     this.heightScale = Math.min(Math.max(cm, 120), 220) / 175.0;
+  }
+
+  setPostureMode(mode: PostureMode): void {
+    this.postureMode = mode;
+  }
+
+  getPostureMode(): PostureMode {
+    return this.postureMode;
   }
 
   solve(est: RawPoseEstimate, intr: CameraIntrinsics): PostureSkeleton3D {
@@ -462,6 +485,7 @@ export class SpineSplineSolver {
         scapulaPolys3d: {},
         pelvisRing3d: null,
         joints3d: {},
+        postureMode: this.postureMode,
         intrinsics: intr,
       };
     }
@@ -503,7 +527,8 @@ export class SpineSplineSolver {
       pelvisRightHint = sub(j3.right_hip, j3.left_hip);
       hipWidth = Math.max(norm(pelvisRightHint), 0.16 * hs);
     } else {
-      midHip = add(midShoulder, [0, 0.5 * hs, 0]);
+      const torsoDrop = (this.postureMode === "sitting" ? 0.47 : 0.5) * hs;
+      midHip = add(midShoulder, [0, torsoDrop, 0]);
       pelvisRightHint = sub(rs, ls);
       hipWidth = 0.24 * hs;
     }
@@ -645,8 +670,10 @@ export class SpineSplineSolver {
     if (explicitSpine) {
       vertCenters = evalNaturalCubicSpline3D(explicitSpine.ts, explicitSpine.pts, VERTEBRA_ARC_FRACTIONS);
     } else {
-      const pL3 = add(add(pS1, scale(sub(pC7, pS1), 0.22)), scale(pelvisFwd, 0.024 * hs * 0.85));
-      const pT6 = sub(add(pS1, scale(sub(pC7, pS1), 0.62)), scale(thoraxFwd, 0.044 * hs * 0.85));
+      const lumbarBlend = this.postureMode === "sitting" ? 0.5 : 0.85;
+      const thorBlend = this.postureMode === "sitting" ? 0.72 : 0.85;
+      const pL3 = add(add(pS1, scale(sub(pC7, pS1), 0.22)), scale(pelvisFwd, 0.024 * hs * lumbarBlend));
+      const pT6 = sub(add(pS1, scale(sub(pC7, pS1), 0.62)), scale(thoraxFwd, 0.044 * hs * thorBlend));
       vertCenters = evalNaturalCubicSpline3D(
         [0.0, 0.184, 0.597, 0.802, 1.0],
         [pS1, pL3, pT6, pC7, pC1],
@@ -831,6 +858,7 @@ export class SpineSplineSolver {
       joints3d: j3,
       bioSkel: est.bioSkel,
       versionTag: est.versionTag,
+      postureMode: this.postureMode,
       intrinsics: intr,
     };
   }

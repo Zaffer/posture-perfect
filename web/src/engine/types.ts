@@ -1,6 +1,7 @@
 export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
 export type Mat3 = [Vec3, Vec3, Vec3]; // rows [r0, r1, r2]; columns = [right, up, anterior_fwd]
+export type PostureMode = "standing" | "sitting";
 
 export interface CameraIntrinsics {
   width: number;
@@ -104,11 +105,13 @@ export interface PostureSkeleton3D {
   joints3d: Record<string, Vec3>;
   bioSkel?: BioSkelTelemetry;
   versionTag?: string;
+  postureMode?: PostureMode;
   intrinsics: CameraIntrinsics;
 }
 
 export interface PostureMetrics {
   valid: boolean;
+  postureMode: PostureMode;
   cvaDeg: number;
   thoracicKyphosisDeg: number;
   lumbarLordosisDeg: number;

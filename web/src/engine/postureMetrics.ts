@@ -1,4 +1,53 @@
-import type { PostureMetrics, PostureSkeleton3D, Vec3 } from "./types";
+import type { PostureMetrics, PostureMode, PostureSkeleton3D, Vec3 } from "./types";
+
+export interface PostureReferenceProfile {
+  label: string;
+  cvaMinDeg: number;
+  cvaRangeText: string;
+  kyphMaxDeg: number;
+  kyphRangeText: string;
+  lordMinDeg: number;
+  lordMaxDeg: number;
+  lordRangeText: string;
+  svaMaxCm: number;
+  svaRangeText: string;
+  pelvicMinDeg: number;
+  pelvicMaxDeg: number;
+  pelvicRangeText: string;
+}
+
+export const POSTURE_REFERENCES: Record<PostureMode, PostureReferenceProfile> = {
+  standing: {
+    label: "Standing",
+    cvaMinDeg: 48,
+    cvaRangeText: "> 50°",
+    kyphMaxDeg: 45,
+    kyphRangeText: "20° – 40°",
+    lordMinDeg: 35,
+    lordMaxDeg: 62,
+    lordRangeText: "40° – 60°",
+    svaMaxCm: 5,
+    svaRangeText: "-2 to +4 cm",
+    pelvicMinDeg: 3,
+    pelvicMaxDeg: 14,
+    pelvicRangeText: "5° – 12°",
+  },
+  sitting: {
+    label: "Sitting",
+    cvaMinDeg: 45,
+    cvaRangeText: "> 48°",
+    kyphMaxDeg: 48,
+    kyphRangeText: "25° – 42°",
+    lordMinDeg: 18,
+    lordMaxDeg: 42,
+    lordRangeText: "20° – 40°",
+    svaMaxCm: 6,
+    svaRangeText: "-2 to +5 cm",
+    pelvicMinDeg: -6,
+    pelvicMaxDeg: 10,
+    pelvicRangeText: "-5° – 8°",
+  },
+};
 
 const RAD2DEG = 180 / Math.PI;
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -24,10 +73,17 @@ function signedSagittalAngle(a: [number, number], b: [number, number]): number {
   return Math.atan2(crossCw, d) * RAD2DEG;
 }
 
-export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
+export function computePostureMetrics(
+  skel: PostureSkeleton3D,
+  modeOverride?: PostureMode
+): PostureMetrics {
+  const postureMode: PostureMode = modeOverride ?? skel.postureMode ?? "standing";
+  const ref = POSTURE_REFERENCES[postureMode];
+
   if (!skel.valid || skel.vertebrae.length < 25) {
     return {
       valid: false,
+      postureMode,
       cvaDeg: 0,
       thoracicKyphosisDeg: 0,
       lumbarLordosisDeg: 0,
@@ -40,7 +96,10 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
       facingLabel: "Front",
       postureScore: 0,
       flags: [],
-      primaryCue: "Step back so your shoulders, head, and hips are clearly visible",
+      primaryCue:
+        postureMode === "sitting"
+          ? "Sit in view so your head and shoulders are clearly visible"
+          : "Step back so your shoulders, head, and hips are clearly visible",
       severity: "warn",
     };
   }
@@ -115,24 +174,39 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
   const cues: string[] = [];
   let penalty = 0;
 
-  if (cvaDeg < 48) {
+  if (cvaDeg < ref.cvaMinDeg) {
     flags.push(`Head Forward (${cvaDeg.toFixed(0)}°)`);
-    cues.push("Estimate: head sits forward of the shoulders");
-    penalty += Math.min(30, (48 - cvaDeg) * 1.8);
+    cues.push(
+      postureMode === "sitting"
+        ? "Estimate: head sits forward of the shoulders (seated reference)"
+        : "Estimate: head sits forward of the shoulders"
+    );
+    penalty += Math.min(30, (ref.cvaMinDeg - cvaDeg) * 1.8);
   }
-  if (thoracicKyphosisDeg > 45) {
+  if (thoracicKyphosisDeg > ref.kyphMaxDeg) {
     flags.push(`Upper-Back Curve (${thoracicKyphosisDeg.toFixed(0)}°)`);
-    cues.push("Estimate: upper back is more rounded than the reference");
-    penalty += Math.min(25, (thoracicKyphosisDeg - 45) * 1.3);
+    cues.push(
+      postureMode === "sitting"
+        ? "Estimate: upper back is rounded past the seated reference"
+        : "Estimate: upper back is more rounded than the reference"
+    );
+    penalty += Math.min(25, (thoracicKyphosisDeg - ref.kyphMaxDeg) * 1.3);
   }
-  if (Math.abs(svaCm) > 5) {
+  if (Math.abs(svaCm) > ref.svaMaxCm) {
     flags.push(`SVA Shift (${svaCm > 0 ? "+" : ""}${svaCm.toFixed(1)} cm)`);
     cues.push(
       svaCm > 0
-        ? "Estimate: upper torso sits forward of the pelvis"
-        : "Estimate: upper torso sits behind the pelvis"
+        ? postureMode === "sitting"
+          ? "Estimate: upper torso leans forward of the sit-bone line"
+          : "Estimate: upper torso sits forward of the pelvis"
+        : "Estimate: upper torso leans behind the pelvis"
     );
-    penalty += Math.min(20, (Math.abs(svaCm) - 5) * 2.0);
+    penalty += Math.min(20, (Math.abs(svaCm) - ref.svaMaxCm) * 2.0);
+  }
+  if (postureMode === "sitting" && skel.hipsVisible && pelvicTiltDeg < -10) {
+    flags.push(`Seated Pelvic Slump (${pelvicTiltDeg.toFixed(0)}°)`);
+    cues.push("Estimate: pelvis is rolled back past the seated reference");
+    penalty += Math.min(18, (-10 - pelvicTiltDeg) * 1.2);
   }
   if (!isSideProfile && shoulderObliquityDeg !== null && Math.abs(shoulderObliquityDeg) > 4) {
     const side = shoulderObliquityDeg > 0 ? "left" : "right";
@@ -152,6 +226,7 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
 
   return {
     valid: true,
+    postureMode,
     cvaDeg,
     thoracicKyphosisDeg,
     lumbarLordosisDeg,
@@ -164,7 +239,11 @@ export function computePostureMetrics(skel: PostureSkeleton3D): PostureMetrics {
     facingLabel,
     postureScore,
     flags,
-    primaryCue: cues[0] ?? "Estimate: alignment is close to the reference",
+    primaryCue:
+      cues[0] ??
+      (postureMode === "sitting"
+        ? "Estimate: alignment is close to the seated reference"
+        : "Estimate: alignment is close to the reference"),
     severity,
     versionTag: skel.versionTag,
     bioSkel: skel.bioSkel,

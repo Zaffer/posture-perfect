@@ -10,11 +10,11 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="icon" href="./mark.svg" />
-    <script type="module" crossorigin src="./assets/index-DoSMo_kv.js"></script>
+    <script type="module" crossorigin src="./assets/index-CpNaARTP.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/ort-fg3nyHUx.js">
     <link rel="modulepreload" crossorigin href="./assets/mediapipe-7wAeBDF4.js">
     <link rel="modulepreload" crossorigin href="./assets/three-3aK3RTGE.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-CvfEILmu.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-C0_DnoT9.css">
   </head>
   <body>
     <header>
@@ -54,6 +54,10 @@
           in <em>3D.</em>
         </h1>
         <p>Explore how your head, spine and hips line up with an interactive skeleton fitted to your pose.</p>
+        <div class="segments posture-pick" role="group" aria-label="Posture position">
+          <button data-posture="standing" data-icon="stand" aria-pressed="true">Standing</button>
+          <button data-posture="sitting" data-icon="sit" aria-pressed="false">Sitting</button>
+        </div>
         <div class="choices">
           <button class="primary" data-source="camera" data-icon="camera">
             Use camera<span data-icon="right"></span>
@@ -84,6 +88,15 @@
             <button data-style="wireframe" data-icon="wire" aria-pressed="false">Wireframe</button>
             <button data-style="both" data-icon="layers" aria-pressed="false">Both</button>
           </div>
+          <button
+            id="posture-toggle"
+            aria-pressed="false"
+            data-icon="stand"
+            aria-label="Posture: Standing. Switch to sitting"
+            title="Switch between Standing and Sitting posture"
+          >
+            <span>Standing</span>
+          </button>
           <button
             id="heat"
             aria-pressed="false"
@@ -218,6 +231,12 @@
         <button class="square" data-close data-icon="close" aria-label="Close settings"></button>
       </div>
       <h3>Camera &amp; scale</h3>
+      <label
+        >Posture<select id="posture">
+          <option value="standing">Standing</option>
+          <option value="sitting">Sitting</option>
+        </select></label
+      >
       <label>Height (cm)<input id="height" type="number" min="120" max="220" value="175" /></label>
       <label
         >Camera<select id="facing">

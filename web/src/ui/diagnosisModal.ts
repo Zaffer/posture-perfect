@@ -3,7 +3,7 @@
  * Shows what each estimated angle means, with a slider to see how the figure changes
  * as the value moves away from the reference.
  */
-import type { PostureMetrics } from "../engine/types";
+import type { PostureMetrics, PostureMode } from "../engine/types";
 
 export type DiagnosisKey = "cva" | "sva" | "kyphosis" | "shoulders" | "lordosis" | "pelvic" | "head" | "hips";
 
@@ -205,6 +205,93 @@ export const DIAGNOSIS_SPECS: Record<DiagnosisKey, DiagnosisSpec> = {
   },
 };
 
+export function getDiagnosisSpec(key: DiagnosisKey, mode: PostureMode = "standing"): DiagnosisSpec {
+  const base = DIAGNOSIS_SPECS[key];
+  if (mode !== "sitting") return base;
+  if (key === "cva") {
+    return {
+      ...base,
+      normalRange: "> 48°",
+      optimalVal: 52,
+      correctionTip: "In the seated reference position the ear sits roughly above the shoulder.",
+      severityLabel: (v) =>
+        v >= 48
+          ? { label: "Near Seated Reference", level: "good" }
+          : v >= 40
+            ? { label: "Head Moderately Forward", level: "warn" }
+            : { label: "Head Well Forward", level: "alert" },
+    };
+  }
+  if (key === "sva") {
+    return {
+      ...base,
+      normalRange: "-2 to +5 cm",
+      optimalVal: 1.5,
+      correctionTip: "In the seated reference position the ribcage sits roughly above the sit bones.",
+      severityLabel: (v) =>
+        Math.abs(v) <= 5
+          ? { label: "Near Seated Reference", level: "good" }
+          : Math.abs(v) <= 8
+            ? { label: "Moderate Offset from Plumb Line", level: "warn" }
+            : { label: "Large Offset from Plumb Line", level: "alert" },
+    };
+  }
+  if (key === "kyphosis") {
+    return {
+      ...base,
+      normalRange: "25° – 42°",
+      optimalVal: 34,
+      correctionTip: "The seated reference range used by this demo is 25° to 42°.",
+      severityLabel: (v) =>
+        v >= 22 && v <= 46
+          ? { label: "Near Seated Reference", level: "good" }
+          : v <= 56 && v >= 16
+            ? { label: "Moderately Outside Reference", level: "warn" }
+            : { label: "Well Outside Reference", level: "alert" },
+    };
+  }
+  if (key === "lordosis") {
+    return {
+      ...base,
+      normalRange: "20° – 40°",
+      optimalVal: 30,
+      correctionTip:
+        "Seated lumbar lordosis is naturally flatter than standing. The seated reference range used by this demo is 20° to 40°.",
+      severityLabel: (v) =>
+        v >= 18 && v <= 42
+          ? { label: "Near Seated Reference", level: "good" }
+          : v >= 10 && v <= 54
+            ? {
+                label: v < 18 ? "Flatter than Seated Reference" : "More Arched than Seated Reference",
+                level: "warn",
+              }
+            : {
+                label:
+                  v < 10 ? "Much Flatter than Seated Reference" : "Much More Arched than Seated Reference",
+                level: "alert",
+              },
+    };
+  }
+  if (key === "pelvic") {
+    return {
+      ...base,
+      normalRange: "-5° – 8°",
+      minVal: -22,
+      maxVal: 22,
+      optimalVal: 2,
+      correctionTip:
+        "When sitting upright, the pelvis sits near level over the sit bones (-5° to 8°). Rolling far backward indicates seated slump.",
+      severityLabel: (v) =>
+        v >= -6 && v <= 10
+          ? { label: "Near Seated Reference", level: "good" }
+          : v >= -12 && v <= 16
+            ? { label: v > 10 ? "Tipped Forward of Reference" : "Rolled Back (Mild Slump)", level: "warn" }
+            : { label: v > 16 ? "Well Forward of Reference" : "Rolled Back (Seated Slump)", level: "alert" },
+    };
+  }
+  return base;
+}
+
 const LEVEL_COLORS = {
   good: "#10b981",
   warn: "#f59e0b",
@@ -227,6 +314,7 @@ export class DiagnosisExplorerModal {
   private btnMatchLive: HTMLButtonElement;
 
   private activeKey: DiagnosisKey = "cva";
+  private postureMode: PostureMode = "standing";
   private simValue = 54;
   private latestMetrics: PostureMetrics | null = null;
 
@@ -304,7 +392,7 @@ export class DiagnosisExplorerModal {
 
     this.backdrop.querySelectorAll<HTMLButtonElement>(".diag-preset[data-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const spec = DIAGNOSIS_SPECS[this.activeKey];
+        const spec = getDiagnosisSpec(this.activeKey, this.postureMode);
         const preset = btn.dataset.preset!;
         if (preset === "optimal") {
           this.simValue = spec.optimalVal;
@@ -313,10 +401,14 @@ export class DiagnosisExplorerModal {
             this.simValue = spec.optimalVal - (spec.optimalVal - spec.minVal) * 0.42;
           else if (spec.severityDir === "higher")
             this.simValue = spec.optimalVal + (spec.maxVal - spec.optimalVal) * 0.45;
+          else if (this.activeKey === "pelvic" && this.postureMode === "sitting")
+            this.simValue = spec.optimalVal - (spec.optimalVal - spec.minVal) * 0.45;
           else this.simValue = spec.optimalVal + (spec.maxVal - spec.optimalVal) * 0.45;
         } else {
           if (spec.severityDir === "lower") this.simValue = spec.minVal + 3;
           else if (spec.severityDir === "higher") this.simValue = spec.maxVal - 2;
+          else if (this.activeKey === "pelvic" && this.postureMode === "sitting")
+            this.simValue = spec.minVal + 2;
           else this.simValue = spec.maxVal - 2;
         }
         this.slider.value = String(this.simValue);
@@ -325,9 +417,9 @@ export class DiagnosisExplorerModal {
     });
 
     this.btnMatchLive.addEventListener("click", () => {
-      const live = DIAGNOSIS_SPECS[this.activeKey].getLiveValue(this.latestMetrics);
+      const spec = getDiagnosisSpec(this.activeKey, this.postureMode);
+      const live = spec.getLiveValue(this.latestMetrics);
       if (live !== null) {
-        const spec = DIAGNOSIS_SPECS[this.activeKey];
         this.simValue = Math.min(Math.max(live, spec.minVal), spec.maxVal);
         this.slider.value = String(this.simValue);
         this.renderDiagram();
@@ -337,18 +429,36 @@ export class DiagnosisExplorerModal {
 
   updateLiveMetrics(m: PostureMetrics | null): void {
     this.latestMetrics = m;
+    if (m?.postureMode && m.postureMode !== this.postureMode) {
+      this.postureMode = m.postureMode;
+      if (this.backdrop.open) {
+        const spec = getDiagnosisSpec(this.activeKey, this.postureMode);
+        this.planeEl.textContent = `${spec.title} · ${spec.plane} · ${this.postureMode === "sitting" ? "Sitting" : "Standing"}`;
+        this.tipEl.textContent = spec.correctionTip;
+        this.refBadgeEl.textContent = spec.normalRange;
+        this.slider.min = String(spec.minVal);
+        this.slider.max = String(spec.maxVal);
+        this.renderDiagram();
+      }
+    }
     if (this.backdrop.open) {
       this.refreshLiveBadge();
     }
   }
 
-  open(key: DiagnosisKey, currentMetrics: PostureMetrics | null, title?: string): void {
+  open(
+    key: DiagnosisKey,
+    currentMetrics: PostureMetrics | null,
+    title?: string,
+    mode?: PostureMode,
+  ): void {
     this.activeKey = key;
     this.latestMetrics = currentMetrics;
-    const spec = DIAGNOSIS_SPECS[key];
+    this.postureMode = mode ?? currentMetrics?.postureMode ?? "standing";
+    const spec = getDiagnosisSpec(key, this.postureMode);
 
     this.titleEl.textContent = title ?? spec.title;
-    this.planeEl.textContent = spec.title + " · " + spec.plane;
+    this.planeEl.textContent = `${spec.title} · ${spec.plane} · ${this.postureMode === "sitting" ? "Sitting" : "Standing"}`;
     this.descEl.textContent = spec.description;
     this.tipEl.textContent = spec.correctionTip;
     this.refBadgeEl.textContent = spec.normalRange;
@@ -371,7 +481,7 @@ export class DiagnosisExplorerModal {
   }
 
   private refreshLiveBadge(): void {
-    const spec = DIAGNOSIS_SPECS[this.activeKey];
+    const spec = getDiagnosisSpec(this.activeKey, this.postureMode);
     const live = spec.getLiveValue(this.latestMetrics);
     if (live === null) {
       this.liveBadgeEl.textContent = "Not tracking";
@@ -420,7 +530,7 @@ export class DiagnosisExplorerModal {
   }
 
   private renderDiagram(): void {
-    const spec = DIAGNOSIS_SPECS[this.activeKey];
+    const spec = getDiagnosisSpec(this.activeKey, this.postureMode);
     const v = this.simValue;
     const sev = spec.severityLabel(v);
     const col = LEVEL_COLORS[sev.level];
@@ -475,12 +585,19 @@ export class DiagnosisExplorerModal {
     const c7Y = H * 0.34;
     const spineH = s1Y - c7Y;
 
+    const seated = this.postureMode === "sitting";
+    const refCva = seated ? 52 : 54;
+    const refSva = seated ? 1.5 : 1.0;
+    const refKyph = seated ? 34 : 30;
+    const refLord = seated ? 30 : 48;
+    const refPelv = seated ? 2 : 8;
+
     // Facing RIGHT in side diagram (anterior = +x)
-    const cvaDeg = this.activeKey === "cva" ? v : 54;
-    const svaCm = this.activeKey === "sva" ? v : 1.0;
-    const kyphDeg = this.activeKey === "kyphosis" ? v : 30;
-    const lordDeg = this.activeKey === "lordosis" ? v : 48;
-    const pelvDeg = this.activeKey === "pelvic" ? v : 8;
+    const cvaDeg = this.activeKey === "cva" ? v : refCva;
+    const svaCm = this.activeKey === "sva" ? v : refSva;
+    const kyphDeg = this.activeKey === "kyphosis" ? v : refKyph;
+    const lordDeg = this.activeKey === "lordosis" ? v : refLord;
+    const pelvDeg = this.activeKey === "pelvic" ? v : refPelv;
 
     // Reference plumb line through S1
     ctx.save();
@@ -508,7 +625,7 @@ export class DiagnosisExplorerModal {
     ctx.lineCap = "round";
     ctx.beginPath();
     for (let i = 0; i <= 24; i++) {
-      const [px, py] = evalSpine(i / 24, 5, 30, 48);
+      const [px, py] = evalSpine(i / 24, refSva * 5, refKyph, refLord);
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
@@ -608,7 +725,7 @@ export class DiagnosisExplorerModal {
       ctx.stroke();
       ctx.fillStyle = col;
       ctx.fillText(`CVA ${v.toFixed(0)}°`, c7x + 42, c7y - 10);
-      if (v < 50) {
+      if (v < (seated ? 48 : 50)) {
         this.drawArrow(ctx, earX - 6, earY - 12, earX - 58, earY - 12, "#f97316");
         ctx.fillStyle = "#fdba74";
         ctx.fillText("Toward reference", earX - 118, earY - 24);
@@ -622,14 +739,14 @@ export class DiagnosisExplorerModal {
       ctx.stroke();
       ctx.fillStyle = col;
       ctx.fillText(`SVA ${v >= 0 ? "+" : ""}${v.toFixed(1)} cm`, Math.max(cx, c7x) + 12, c7y + 4);
-      if (Math.abs(v) > 4) {
+      if (Math.abs(v) > (seated ? 5 : 4)) {
         this.drawArrow(ctx, c7x, c7y + 22, cx, c7y + 22, "#f97316");
       }
     } else if (this.activeKey === "kyphosis") {
       const t6 = pts[13];
       ctx.fillStyle = col;
       ctx.fillText(`T4–T12: ${v.toFixed(0)}°`, t6[0] - 115, t6[1]);
-      if (v > 42) {
+      if (v > (seated ? 46 : 42)) {
         this.drawArrow(ctx, t6[0] + 10, t6[1], t6[0] + 64, t6[1] - 16, "#f97316");
         ctx.fillStyle = "#fdba74";
         ctx.fillText("Toward reference", t6[0] + 40, t6[1] - 24);
@@ -638,17 +755,17 @@ export class DiagnosisExplorerModal {
       const l3 = pts[5];
       ctx.fillStyle = col;
       ctx.fillText(`L1–S1: ${v.toFixed(0)}°`, l3[0] + 24, l3[1]);
-      if (v > 62) {
+      if (v > (seated ? 42 : 62)) {
         this.drawArrow(ctx, l3[0] + 12, l3[1], l3[0] - 42, l3[1], "#f97316");
-      } else if (v < 35) {
+      } else if (v < (seated ? 18 : 35)) {
         this.drawArrow(ctx, l3[0] - 12, l3[1], l3[0] + 42, l3[1], "#f97316");
       }
     } else if (this.activeKey === "pelvic") {
       ctx.fillStyle = col;
       ctx.fillText(`Tilt ${v >= 0 ? "+" : ""}${v.toFixed(0)}°`, cx + 56, s1Y + 8);
-      if (v > 14) {
+      if (v > (seated ? 10 : 14)) {
         this.drawArrow(ctx, cx + 38, s1Y + 26, cx + 38, s1Y - 22, "#f97316");
-      } else if (v < 3) {
+      } else if (v < (seated ? -6 : 3)) {
         this.drawArrow(ctx, cx + 38, s1Y - 22, cx + 38, s1Y + 26, "#f97316");
       }
     }

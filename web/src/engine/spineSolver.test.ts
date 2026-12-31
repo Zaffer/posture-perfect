@@ -3,9 +3,10 @@ import { canonicalizeMarkersForBioSkel, uncanonicalizePoint } from "./bioSkelEng
 import { buildLookAtMatrix, reconstructNlfAbsolute3D } from "./nlfEngine";
 import { OneEuroPoseFilter } from "./oneEuro";
 import { generateSyntheticDemoEstimate } from "./poseEngine";
-import { computePostureMetrics } from "./postureMetrics";
+import { computePostureMetrics, POSTURE_REFERENCES } from "./postureMetrics";
 import { decodeSimCC } from "./spinePoseEngine";
-import { SpineSplineSolver } from "./spineSolver";
+import { NEUTRAL_SAGITTAL_OFFSET_M, SEATED_SAGITTAL_OFFSET_M, SpineSplineSolver } from "./spineSolver";
+import { alignment } from "../render/overlay";
 import { makePortraitAwareIntrinsics, projectPoint, type Vec3 } from "./types";
 
 describe("Posture Perfect TypeScript Biomechanical Engine", () => {
@@ -193,5 +194,65 @@ describe("Posture Perfect TypeScript Biomechanical Engine", () => {
       return Math.sqrt(arr.reduce((s, x) => s + (x - m) ** 2, 0) / arr.length);
     };
     expect(std(filtZ.slice(8))).toBeLessThan(std(rawZ.slice(8)) * 0.6);
+  });
+
+  it("supports sitting posture mode with seated biomechanics, flatter lumbar target, and seated slump flags", () => {
+    const intr = makePortraitAwareIntrinsics(720, 1280, 72);
+    const standingSolver = new SpineSplineSolver(175, "standing");
+    const sittingSolver = new SpineSplineSolver(175, "sitting");
+
+    const standEst = generateSyntheticDemoEstimate(0.0, intr, 0, "standing");
+    const sitEst = generateSyntheticDemoEstimate(0.0, intr, 0, "sitting");
+    const sitSlouchEst = generateSyntheticDemoEstimate(Math.PI / 0.9, intr, 0, "sitting");
+
+    // Seated demo places knees forward (closer to camera = smaller Z) at roughly hip height
+    const sitKneeDeltaZ = sitEst.joints3d.left_hip[2] - sitEst.joints3d.left_knee[2];
+    expect(sitKneeDeltaZ).toBeGreaterThan(0.25);
+
+    const standSkel = standingSolver.solve(standEst, intr);
+    const sitSkel = sittingSolver.solve(sitEst, intr);
+    const sitSlouchSkel = sittingSolver.solve(sitSlouchEst, intr);
+
+    expect(standSkel.postureMode).toBe("standing");
+    expect(sitSkel.postureMode).toBe("sitting");
+
+    const mSitNeutral = computePostureMetrics(sitSkel);
+    const mSitSlouch = computePostureMetrics(sitSlouchSkel);
+    expect(mSitNeutral.valid).toBe(true);
+    expect(mSitNeutral.postureMode).toBe("sitting");
+    expect(mSitNeutral.postureScore).toBeGreaterThanOrEqual(85);
+    expect(mSitSlouch.postureScore).toBeLessThan(mSitNeutral.postureScore - 10);
+
+    // Alignment overlay uses flatter seated sagittal offset curve in sitting mode
+    const standAlign = alignment(standSkel);
+    const sitAlign = alignment(sitSkel);
+    expect(SEATED_SAGITTAL_OFFSET_M[3]).toBeLessThan(NEUTRAL_SAGITTAL_OFFSET_M[3]);
+    expect(POSTURE_REFERENCES.sitting.lordMaxDeg).toBeLessThan(POSTURE_REFERENCES.standing.lordMaxDeg);
+
+    // Standing target at L3 sits further forward from S1 than seated target
+    const standL3Shift = Math.hypot(
+      standAlign.target[3][0] - standAlign.target[0][0],
+      standAlign.target[3][2] - standAlign.target[0][2],
+    );
+    const sitL3Shift = Math.hypot(
+      sitAlign.target[3][0] - sitAlign.target[0][0],
+      sitAlign.target[3][2] - sitAlign.target[0][2],
+    );
+    expect(sitL3Shift).toBeLessThan(standL3Shift);
+
+    // Posterior pelvic tilt (seated slump) flags in sitting mode
+    const midHip = sitEst.joints3d.left_hip;
+    const slumpedPelvisEst = {
+      ...sitEst,
+      anatomicalMarkers3d: {
+        lasis: [0.11, midHip[1] - 0.045, midHip[2] - 0.08] as Vec3,
+        rasis: [-0.11, midHip[1] - 0.045, midHip[2] - 0.08] as Vec3,
+        lpsis: [0.06, midHip[1] + 0.04, midHip[2] + 0.09] as Vec3,
+        rpsis: [-0.06, midHip[1] + 0.04, midHip[2] + 0.09] as Vec3,
+      },
+    };
+    const mSlumpPelvis = computePostureMetrics(sittingSolver.solve(slumpedPelvisEst, intr));
+    expect(mSlumpPelvis.pelvicTiltDeg).toBeLessThan(-10);
+    expect(mSlumpPelvis.flags.some((f) => f.includes("Seated Pelvic Slump"))).toBe(true);
   });
 });

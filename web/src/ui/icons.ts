@@ -32,6 +32,8 @@ const paths = {
   record: "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5M12 8h.1",
   flip: "M3 11a9 9 0 0 1 16-5l2 3M21 4v5h-5M21 13a9 9 0 0 1-16 5l-2-3M3 20v-5h5",
+  stand: "M10 4.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 7.5v6.5M8 10h8M12 14l-2.5 7M12 14l2.5 7",
+  sit: "M8.5 4.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M10.5 7.5V14h5l2 6M10.5 10.5l4 1M6.5 10.5V17h7M7 17v3.5M13 17v3.5",
 };
 export const icon = (key: keyof typeof paths) =>
   `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;

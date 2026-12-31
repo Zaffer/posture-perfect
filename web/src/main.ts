@@ -13,7 +13,12 @@ import type { OrtBackendPref } from "./engine/ortRuntime";
 import { generateSyntheticDemoEstimate } from "./engine/poseEngine";
 import { computePostureMetrics } from "./engine/postureMetrics";
 import { SpineSplineSolver } from "./engine/spineSolver";
-import { makePortraitAwareIntrinsics, type PostureMetrics, type PostureSkeleton3D } from "./engine/types";
+import {
+  makePortraitAwareIntrinsics,
+  type PostureMetrics,
+  type PostureMode,
+  type PostureSkeleton3D,
+} from "./engine/types";
 import { buildClinicalSnapshotCanvas } from "./render/arCanvas";
 import { DEFAULT_OVERLAY, type OverlayOptions } from "./render/overlay";
 import { ClinicalThreeViewer } from "./render/threeViewer";
@@ -55,6 +60,13 @@ const hw = detectHardwareCapabilities();
 let source: SourceMode = "idle",
   view: ViewMode = "3d",
   accepted = hasAccepted();
+let postureMode: PostureMode = (() => {
+  try {
+    return localStorage.getItem("pp_posture_mode") === "sitting" ? "sitting" : "standing";
+  } catch {
+    return "standing";
+  }
+})();
 let requested: Exclude<SourceMode, "idle"> = "demo",
   movie: File | undefined;
 let stream: MediaStream | undefined, url: string | undefined;
@@ -120,6 +132,41 @@ const captures = new ClinicalCapturesStudio({
     if (!active) toast("Recording added to Captures");
   },
 });
+function setPostureMode(mode: PostureMode, announce = false) {
+  postureMode = mode;
+  try {
+    localStorage.setItem("pp_posture_mode", mode);
+  } catch {
+    /* Storage may be unavailable in private windows. */
+  }
+  solver.setPostureMode(mode);
+  reads.setPostureMode(mode);
+  select("posture").value = mode;
+  for (const b of all("[data-posture]")) b.setAttribute("aria-pressed", String(b.dataset.posture === mode));
+  const toggle = btn("posture-toggle");
+  const sitting = mode === "sitting";
+  toggle.setAttribute("aria-pressed", String(sitting));
+  toggle.setAttribute(
+    "aria-label",
+    sitting ? "Posture: Sitting. Switch to standing" : "Posture: Standing. Switch to sitting",
+  );
+  toggle.title = sitting ? "Sitting posture active (switch to Standing)" : "Standing posture active (switch to Sitting)";
+  toggle.innerHTML = icon(sitting ? "sit" : "stand") + "<span>" + (sitting ? "Sitting" : "Standing") + "</span>";
+  if (source === "demo") {
+    pose = sample(elapsed);
+    update();
+  } else if (pose?.valid) {
+    pose = { ...pose, postureMode: mode };
+    update();
+  }
+  if (announce) toast(sitting ? "Sitting posture reference" : "Standing posture reference");
+}
+for (const b of all("[data-posture]"))
+  b.onclick = () => setPostureMode(b.dataset.posture as PostureMode, false);
+on("posture-toggle", () => setPostureMode(postureMode === "standing" ? "sitting" : "standing", true));
+select("posture").onchange = () => setPostureMode(select("posture").value as PostureMode, true);
+setPostureMode(postureMode, false);
+
 function layers() {
   document.querySelectorAll<HTMLInputElement>("[data-layer]").forEach((box) => {
     const key = box.dataset.layer as keyof OverlayOptions;
@@ -469,7 +516,7 @@ on("clear", async () => {
 function sample(time: number, yaw = 0) {
   const intr = makePortraitAwareIntrinsics(720, 1280, 53);
   intr.cy = 1280 * 0.385;
-  return solver.solve(generateSyntheticDemoEstimate(time, intr, yaw), intr);
+  return solver.solve(generateSyntheticDemoEstimate(time, intr, yaw, postureMode), intr);
 }
 async function estimate(now: number) {
   const id = epoch,
@@ -519,12 +566,14 @@ function viewLabel(yaw = metrics?.facingAngleDeg ?? 0) {
   return view === "3d" ? viewer.viewLabel(yaw) : "Overlay";
 }
 function update() {
-  metrics = pose?.valid ? computePostureMetrics(pose) : null;
+  metrics = pose?.valid ? computePostureMetrics(pose, postureMode) : null;
   reads.update(metrics);
 
   const cue = !metrics
-    ? "Step into view with both shoulders visible"
-    : !pose?.hipsVisible
+    ? postureMode === "sitting"
+      ? "Sit in view with both shoulders visible"
+      : "Step into view with both shoulders visible"
+    : !pose?.hipsVisible && postureMode === "standing"
       ? "Step back to include your hips"
       : "";
   if (el("cue").textContent !== cue) el("cue").textContent = cue;
@@ -611,9 +660,14 @@ function review() {
   // paired with the exact geometry that was copied into the visible canvas.
   if (!displayed?.valid) return;
   const snapshot = displayed,
-    reading = computePostureMetrics(snapshot);
+    reading = computePostureMetrics(snapshot, postureMode);
   const orientation = viewLabel(reading.facingAngleDeg);
-  const photo = buildClinicalSnapshotCanvas(activeCanvas(), reading, names[source] + " · " + orientation);
+  const modeLabel = postureMode === "sitting" ? "Sitting" : "Standing";
+  const photo = buildClinicalSnapshotCanvas(
+    activeCanvas(),
+    reading,
+    `${names[source]} · ${modeLabel} · ${orientation}`,
+  );
   stampDemoNotice(photo);
   const modal = dialog("review"),
     image = modal.querySelector("img")!;
@@ -658,10 +712,14 @@ on("record", () => {
 });
 on("compare", () => {
   if (!displayed?.valid) return;
-  const m = computePostureMetrics(displayed);
+  const m = computePostureMetrics(displayed, postureMode);
   const reference = sample(0, (-m.facingAngleDeg * Math.PI) / 180);
   const refs: Sample[] = [
-    { pose: reference, metrics: computePostureMetrics(reference), name: "Sample pose" },
+    {
+      pose: reference,
+      metrics: computePostureMetrics(reference, postureMode),
+      name: postureMode === "sitting" ? "Sample seated pose" : "Sample standing pose",
+    },
   ];
   for (const item of captures.photos)
     if (item.metrics && item.pose)

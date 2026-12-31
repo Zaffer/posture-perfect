@@ -1,5 +1,5 @@
 import { FilesetResolver, PoseLandmarker } from "@mediapipe/tasks-vision";
-import type { CameraIntrinsics, RawPoseEstimate, Vec2, Vec3 } from "./types";
+import type { CameraIntrinsics, PostureMode, RawPoseEstimate, Vec2, Vec3 } from "./types";
 import { projectPoint } from "./types";
 
 export type ModelVariant = "lite" | "full" | "heavy";
@@ -150,11 +150,12 @@ export class BrowserPoseEngine {
   }
 }
 
-/** Smooth animated 360° synthetic standing posture demo (cycles between upright and forward-head slouch). */
+/** Smooth animated 360° synthetic posture demo (standing or seated, cycling neutral <-> slouch). */
 export function generateSyntheticDemoEstimate(
   tSec: number,
   intr: CameraIntrinsics,
   fixedYaw?: number,
+  postureMode: PostureMode = "standing",
 ): RawPoseEstimate {
   const yaw = fixedYaw ?? (tSec * 0.45) % (Math.PI * 2); // gentle 360° turnaround
   const slouch = 0.5 * (1 - Math.cos(tSec * 0.9)); // 0 = neutral, 1 = forward-head slouch
@@ -173,27 +174,52 @@ export function generateSyntheticDemoEstimate(
 
   const fwdHead = 0.15 * slouch;
   const shFwd = 0.075 * slouch;
-  const raw: Record<string, Vec3> = {
-    left_hip: toCam(-0.11, 0.24, 0.0),
-    right_hip: toCam(0.11, 0.24, 0.0),
-    left_shoulder: toCam(-0.19, -0.26 + 0.015 * slouch, shFwd),
-    right_shoulder: toCam(0.19, -0.26, shFwd),
-    left_ear: toCam(-0.075, -0.45 + 0.02 * slouch, fwdHead),
-    right_ear: toCam(0.075, -0.45 + 0.02 * slouch, fwdHead),
-    nose: toCam(0.0, -0.44 + 0.02 * slouch, 0.1 + fwdHead),
-    left_elbow: toCam(-0.23, 0.01, 0.01 + shFwd),
-    right_elbow: toCam(0.23, 0.01, 0.01 + shFwd),
-    left_wrist: toCam(-0.24, 0.27, 0.04 + shFwd),
-    right_wrist: toCam(0.24, 0.27, 0.04 + shFwd),
-    left_knee: toCam(-0.11, 0.67, 0.01),
-    right_knee: toCam(0.11, 0.67, 0.01),
-    left_ankle: toCam(-0.11, 1.07, -0.02),
-    right_ankle: toCam(0.11, 1.07, -0.02),
-    left_heel: toCam(-0.11, 1.12, -0.06),
-    right_heel: toCam(0.11, 1.12, -0.06),
-    left_foot_index: toCam(-0.11, 1.12, 0.13),
-    right_foot_index: toCam(0.11, 1.12, 0.13),
-  };
+  const seated = postureMode === "sitting";
+
+  const raw: Record<string, Vec3> = seated
+    ? {
+        // Seated chair ergonomics: 90° hip & knee flexion, forearms resting forward, feet flat
+        left_hip: toCam(-0.115, 0.25, -0.02 * slouch),
+        right_hip: toCam(0.115, 0.25, -0.02 * slouch),
+        left_shoulder: toCam(-0.19, -0.23 + 0.02 * slouch, 0.01 + shFwd),
+        right_shoulder: toCam(0.19, -0.23 + 0.01 * slouch, 0.01 + shFwd),
+        left_ear: toCam(-0.075, -0.42 + 0.025 * slouch, 0.01 + fwdHead),
+        right_ear: toCam(0.075, -0.42 + 0.025 * slouch, 0.01 + fwdHead),
+        nose: toCam(0.0, -0.41 + 0.025 * slouch, 0.11 + fwdHead),
+        left_elbow: toCam(-0.22, 0.03 + 0.01 * slouch, 0.04 + shFwd),
+        right_elbow: toCam(0.22, 0.03 + 0.01 * slouch, 0.04 + shFwd),
+        left_wrist: toCam(-0.19, 0.07, 0.27 + 0.5 * shFwd),
+        right_wrist: toCam(0.19, 0.07, 0.27 + 0.5 * shFwd),
+        left_knee: toCam(-0.12, 0.28, 0.42),
+        right_knee: toCam(0.12, 0.28, 0.42),
+        left_ankle: toCam(-0.12, 0.69, 0.41),
+        right_ankle: toCam(0.12, 0.69, 0.41),
+        left_heel: toCam(-0.12, 0.74, 0.37),
+        right_heel: toCam(0.12, 0.74, 0.37),
+        left_foot_index: toCam(-0.12, 0.74, 0.56),
+        right_foot_index: toCam(0.12, 0.74, 0.56),
+      }
+    : {
+        left_hip: toCam(-0.11, 0.24, 0.0),
+        right_hip: toCam(0.11, 0.24, 0.0),
+        left_shoulder: toCam(-0.19, -0.26 + 0.015 * slouch, shFwd),
+        right_shoulder: toCam(0.19, -0.26, shFwd),
+        left_ear: toCam(-0.075, -0.45 + 0.02 * slouch, fwdHead),
+        right_ear: toCam(0.075, -0.45 + 0.02 * slouch, fwdHead),
+        nose: toCam(0.0, -0.44 + 0.02 * slouch, 0.1 + fwdHead),
+        left_elbow: toCam(-0.23, 0.01, 0.01 + shFwd),
+        right_elbow: toCam(0.23, 0.01, 0.01 + shFwd),
+        left_wrist: toCam(-0.24, 0.27, 0.04 + shFwd),
+        right_wrist: toCam(0.24, 0.27, 0.04 + shFwd),
+        left_knee: toCam(-0.11, 0.67, 0.01),
+        right_knee: toCam(0.11, 0.67, 0.01),
+        left_ankle: toCam(-0.11, 1.07, -0.02),
+        right_ankle: toCam(0.11, 1.07, -0.02),
+        left_heel: toCam(-0.11, 1.12, -0.06),
+        right_heel: toCam(0.11, 1.12, -0.06),
+        left_foot_index: toCam(-0.11, 1.12, 0.13),
+        right_foot_index: toCam(0.11, 1.12, 0.13),
+      };
 
   const joints2d: Record<string, Vec2> = {};
   const confidences: Record<string, number> = {};
@@ -204,7 +230,7 @@ export function generateSyntheticDemoEstimate(
 
   return {
     detected: true,
-    engineName: "demo:360",
+    engineName: seated ? "demo:360-seated" : "demo:360",
     joints3d: raw,
     joints2d,
     confidences,

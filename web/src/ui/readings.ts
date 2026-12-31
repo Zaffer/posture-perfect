@@ -1,4 +1,5 @@
-import type { PostureMetrics, PostureSkeleton3D } from "../engine/types";
+import { POSTURE_REFERENCES } from "../engine/postureMetrics";
+import type { PostureMetrics, PostureMode, PostureSkeleton3D } from "../engine/types";
 import { DiagnosisExplorerModal, DIAGNOSIS_SPECS, type DiagnosisKey } from "./diagnosisModal";
 import { icon } from "./icons";
 
@@ -23,6 +24,15 @@ const explanations = {
   lordosis: "Estimated inward curve from the first lumbar vertebra to the sacrum.",
   pelvic: "Forward or backward tilt of the pelvis from the model’s upright position.",
 };
+const seatedExplanations: Partial<Record<DiagnosisKey, string>> = {
+  sva: "Horizontal distance from the base of the neck to the base of the spine over the sit bones (-2 to +5 cm seated reference).",
+  cva: "Angle from the base of the neck to the ear from horizontal (> 48° seated reference).",
+  kyphosis: "Estimated outward curve of the spine between T4 and T12 (25°–42° seated reference).",
+  lordosis:
+    "Estimated inward curve from L1 to the sacrum. Seated lumbar curve is naturally flatter than standing (20°–40° reference).",
+  pelvic:
+    "Forward or backward pitch of the pelvis over the sit bones (-5° to 8° seated reference; negative tilt indicates seated slump).",
+};
 const tilt = (key: DiagnosisKey) => ["shoulders", "head", "hips"].includes(key);
 const get = (key: DiagnosisKey, m: PostureMetrics | null) => DIAGNOSIS_SPECS[key].getLiveValue(m);
 function format(key: DiagnosisKey, n: number | null, signed = false) {
@@ -42,6 +52,7 @@ const el = (id: string) => document.getElementById(id)!;
 export class Readings {
   private detail = "";
   private key: DiagnosisKey = "shoulders";
+  private postureMode: PostureMode = "standing";
   private explorer = new DiagnosisExplorerModal();
   private current: PostureMetrics | null = null;
   private rows = keys.map((key) => {
@@ -58,7 +69,8 @@ export class Readings {
     return b;
   });
   constructor(private select: (key: DiagnosisKey) => void) {
-    el("explore").onclick = () => this.explorer.open(this.key, this.current, names[this.key]);
+    el("explore").onclick = () =>
+      this.explorer.open(this.key, this.current, names[this.key], this.postureMode);
     const mq = matchMedia("(max-width: 999px), (max-height: 540px)");
     const position = () => {
       const sheet = el("mobile-metrics") as HTMLDialogElement;
@@ -69,7 +81,14 @@ export class Readings {
     mq.onchange = position;
     this.update(null);
   }
+  setPostureMode(mode: PostureMode) {
+    if (this.postureMode === mode) return;
+    this.postureMode = mode;
+    this.update(this.current);
+  }
   update(m: PostureMetrics | null) {
+    if (m?.postureMode) this.postureMode = m.postureMode;
+    const mode = this.postureMode;
     const bio = m?.bioSkel;
     el("bio").hidden = !bio;
     if (bio) {
@@ -88,17 +107,21 @@ export class Readings {
       n = get(key, m),
       val = format(key, n),
       label = direction(key, n);
-    const detail = key + val + label;
+    const detail = mode + key + val + label;
     if (detail !== this.detail) {
       this.detail = detail;
       el("explore").lastChild!.textContent = key === "sva" ? "Explore offset" : "Explore angle";
-      el("reading").textContent = names[key];
+      el("reading").textContent = `${names[key]} · ${POSTURE_REFERENCES[mode].label}`;
       el("value").innerHTML = `${val}<small>${label}</small>`;
       el("summary").querySelector("span")!.textContent = names[key];
       el("summary").querySelector("strong")!.textContent = [val, label].join("  ");
       el("summary").setAttribute("aria-label", names[key] + " " + val + " " + label + ". All 8 measurements");
       el("definition").textContent =
-        n === null ? "Keep your head, shoulders and hips in view." : explanations[key];
+        n === null
+          ? mode === "sitting"
+            ? "Keep your head and shoulders in view."
+            : "Keep your head, shoulders and hips in view."
+          : (mode === "sitting" ? seatedExplanations[key] : undefined) ?? explanations[key];
       el("level").innerHTML = n === null ? "" : gauge(key, n);
     }
     this.rows.forEach((b, i) => {

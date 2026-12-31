@@ -179,6 +179,12 @@ body.expanded #rail {
     font-size: 0.91rem;
     line-height: 1.5;
   }
+  .posture-pick {
+    margin-top: 14px;
+  }
+  .posture-pick + .choices {
+    margin-top: 10px;
+  }
   .choices {
     margin: 18px 0;
   }
@@ -769,6 +775,9 @@ body.expanded #rail {
   }
   #toolbar > button {
     grid-column: span 2;
+  }
+  #toolbar > #posture-toggle {
+    grid-column: 1 / -1;
   }
   #toolbar > button span {
     display: inline;

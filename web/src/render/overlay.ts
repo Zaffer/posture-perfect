@@ -1,5 +1,5 @@
 import { levelTilt } from "../engine/postureMetrics";
-import { NEUTRAL_SAGITTAL_OFFSET_M } from "../engine/spineSolver";
+import { NEUTRAL_SAGITTAL_OFFSET_M, SEATED_SAGITTAL_OFFSET_M } from "../engine/spineSolver";
 import { Matrix4, Quaternion, Vector3 } from "three";
 import type { BonePose, PostureSkeleton3D, Vec3 } from "../engine/types";
 
@@ -134,11 +134,12 @@ export function alignment(skel: PostureSkeleton3D) {
   const yaw = Math.atan2(rot[0][2], -rot[2][2]);
   // Compare horizontal offsets at each level. Different torso lengths and
   // spacing along the spline should not register as poor posture.
+  const offsets = skel.postureMode === "sitting" ? SEATED_SAGITTAL_OFFSET_M : NEUTRAL_SAGITTAL_OFFSET_M;
   const target = centers.map(
     (p, i): Vec3 => [
-      base[0] + Math.sin(yaw) * NEUTRAL_SAGITTAL_OFFSET_M[i],
+      base[0] + Math.sin(yaw) * offsets[i],
       p[1],
-      base[2] - Math.cos(yaw) * NEUTRAL_SAGITTAL_OFFSET_M[i],
+      base[2] - Math.cos(yaw) * offsets[i],
     ],
   );
   const colors = centers.map((p, i) => {

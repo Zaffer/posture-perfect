@@ -364,6 +364,12 @@ em {
   color: #4e615a;
   letter-spacing: -0.018em;
 }
+.posture-pick {
+  margin-top: 22px;
+}
+.posture-pick + .choices {
+  margin-top: 14px;
+}
 .choices {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -463,6 +469,7 @@ footer {
 #toolbar > button {
   min-height: 48px;
 }
+#posture-toggle[aria-pressed="true"],
 #heat[aria-pressed="true"],
 #timer[aria-pressed="true"] {
   background: var(--mist);
